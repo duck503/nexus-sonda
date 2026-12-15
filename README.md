@@ -85,7 +85,7 @@ See **[CLI Documentation](Nexus-Sonda/docs/CLI.md)** for the complete headless &
 ### System Dependencies
 
 - **Required:** `python3`, `python3-tk`, `git`, `fdisk` (`sfdisk`), `exfatprogs` (`mkfs.exfat`), `parted` (`partprobe`), `util-linux` (`lsblk`), `curl`.
-- **Optional:** `python3-pil` (artwork resizing), `p7zip-full` (`.7z` archive inspection), and `wine` (only if using Orbit LUNA Edition).
+- **Optional:** `python3-pil` (artwork resizing), `p7zip-full` (`.7z` archive inspection).
 
 ---
 
