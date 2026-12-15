@@ -1,0 +1,41 @@
+{
+  "id": "nexus",
+  "name": "PSBBN Nexus",
+  "checksum": {
+    "byte_start": 4,
+    "byte_end": 512,
+    "words": 127
+  },
+  "data_partition": {
+    "number": 3,
+    "fs": "exfat",
+    "cluster": "32K",
+    "label": "nexus",
+    "folders": [
+      "DVD",
+      "CD",
+      "POPS",
+      "VCD",
+      "ART",
+      "ART/PSBBN",
+      "ART/SCROLL",
+      "APPS",
+      "CFG",
+      "CHT",
+      "THM",
+      "VMC"
+    ],
+    "post_hook": "hooks/nexus_psxcore.py"
+  },
+  "repo": "Project-KOVA/psbbn-Nexus",
+  "editions": [
+    {
+      "id": "PSBBN-Nexus-Official-Sony-Network-Adapter-vrc8.zip",
+      "label": "Official Sony Network Adapter"
+    },
+    {
+      "id": "PSBBN-Nexus-Third-Party-HDD-SATA-vrc8.zip",
+      "label": "Third Party HDD SATA"
+    }
+  ]
+}
