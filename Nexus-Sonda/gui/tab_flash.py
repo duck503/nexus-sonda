@@ -4,26 +4,24 @@ from pathlib import Path
 from tkinter import ttk, messagebox
 import config
 from config import *
-from widgets import PillButton, RoundedCard, RoundedProgress
-def make_pill_btn(p, t, c, bg="#2563eb", fg="#ffffff", hover="#1d4ed8", pad_x=16, pad_y=8, font=("Sans", 10, "bold")):
-    return PillButton(p, t, c, bg=bg, fg=fg, hover=hover, pad_x=pad_x, font=font)
-from workers import check_disk_fit as _check_fit, open_terminal, scan_drives, prompt_sudo_password, popen_elevated, pick_file, resolve_custom_iris_plan, run_raw_hybrid_preserve_worker
-
+from widgets import PillButton, RoundedCard, RoundedProgress, make_pill_btn
+from workers import check_disk_fit as _check_fit, open_terminal, prompt_sudo_password, popen_elevated, pick_file, resolve_custom_iris_plan, scan_physical_drives_labels, iris_detect_target, sync_nexus_editions_bg, prep_dl_nexus_worker, prompt_keep_downloaded_image, ask_inline_confirm
 class FlashTab(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
         self._build_flash_page()
     def __getattr__(self, k): return getattr(self.app, k)
-
     def _build_flash_page(self):
             p = self
             tk.Label(p, text=self.tr("GUI_SELECT_DISTRO","Select a PSBBN distribution:"), font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))
             self.card_btns = {}; self.nexus_ed_var = tk.StringVar(value="Official-Sony")
             cards = [
                 ("universal",  self.tr("GUI_CARD_UNIV_TITLE", "1. Flash a PSBBN Image (Universal)"), self.tr("GUI_CARD_UNIV_DESC", self.tr("GUI_CARD_CUSTOM_DESC"))),
+            ] + ([] if os.name == "nt" else [
                 ("definitive", "2. PSBBN Definitive", self.tr("GUI_CARD_DEF_DESC")),
-                ("custom",     self.tr("GUI_CARD_CUSTOM_TITLE", "3. Custom Image (Iris Guided)"), self.tr("GUI_CARD_CUSTOM_DESC")),
+            ]) + [
+                ("custom",     (self.tr("GUI_CARD_CUSTOM_TITLE", "3. Custom Image (Iris Guided)").replace("3. ", "2. ", 1) if os.name == "nt" else self.tr("GUI_CARD_CUSTOM_TITLE", "3. Custom Image (Iris Guided)")), self.tr("GUI_CARD_CUSTOM_DESC")),
             ]
             for cid, title, desc in cards:
                 f = tk.Frame(p, bd=1, relief="solid", padx=10, pady=8, cursor="hand2")
@@ -45,26 +43,23 @@ class FlashTab(tk.Frame):
                     w.bind("<Button-1>", lambda e, c=cid: self.select_card(c))
                     w.bind("<Enter>", lambda e, c=cid: self._hover_flash_card(c, True))
                     w.bind("<Leave>", lambda e, c=cid: self._hover_flash_card(c, False))
-
                 self.card_btns[cid] = (f, t_lbl, d_lbl)
-    
             self.drv_row = tk.Frame(p)
             drv_row = self.drv_row
             drv_row.pack(fill="x", pady=(12, 6))
             tk.Label(drv_row, text=self.tr("GUI_TARGET_DISK","Target drive:"), font=("Sans", 10, "bold")).pack(side="left", padx=(0, 8))
-            self.drive_var = tk.StringVar(value="Escaneando...")
+            self.drive_var = tk.StringVar(value=self.tr("GUI_SCANNING_DRIVES", "Scanning drives..."))
             self.drive_menu = tk.OptionMenu(drv_row, self.drive_var, "")
             self.drive_menu.config(font=("Sans", 10), relief="flat", bd=1, highlightthickness=1, padx=10, pady=4, anchor="w")
             self.drive_menu.pack(side="left", fill="x", expand=True, padx=(0, 8))
             self.btn_refresh = make_pill_btn(drv_row, "↻  " + self.tr("GUI_REFRESH","Refresh"), self.refresh_drives, bg="#334155", fg="#f8fafc", hover="#475569", pad_x=10, font=("Sans", 9, "bold"))
             self.btn_refresh.pack(side="left")
             self.drv_warn_lbl = tk.Label(p, text=self.tr("GUI_DRIVE_PROT_WARN", "⚠️ Protected system drive selected — connect your target drive and click Refresh."), font=("Sans", 9, "bold"), fg="#fbbf24", bg="#451a03", highlightbackground="#f59e0b", highlightthickness=1, padx=10, pady=4, anchor="w", justify="left")
-    
             self.bar = tk.Frame(p)
             bar = self.bar
             bar.pack(fill="x", pady=(8, 6))
             self.btn_dl = make_pill_btn(bar, "⬇  " + self.tr("GUI_BTN_DL_FLASH", "Download & Flash"), self.on_download, bg="#2563eb", fg="#ffffff", hover="#1d4ed8", font=("Sans", 10, "bold"))
-            self.btn_fl = make_pill_btn(bar, "💿  " + self.tr("GUI_BTN_FLASH","Flash local image"), self.on_flash_local, bg="#2563eb", fg="#ffffff", hover="#1d4ed8", font=("Sans", 10, "bold"))
+            self.btn_fl = make_pill_btn(bar, "💿  " + self.tr("GUI_BTN_FLASH","Flash local image (.img / .zip)"), self.on_flash_local, bg="#2563eb", fg="#ffffff", hover="#1d4ed8", font=("Sans", 10, "bold"))
             self.btn_fl.set_enabled(True)
             self.btn_fl.pack(side="left")
             if "FAST_VERIFY" not in self.cfg:
@@ -74,7 +69,6 @@ class FlashTab(tk.Frame):
             self.fast_verify_var = tk.BooleanVar(value=self.cfg.get("FAST_VERIFY", "true").lower() == "true")
             self.chk_fast_verify = tk.Checkbutton(bar, text="⚡ " + self.tr("GUI_FAST_VERIFY", "Fast verification"), variable=self.fast_verify_var, command=self._on_toggle_fast_verify, font=("Sans", 9, "bold"), cursor="hand2")
             self.fast_verify_hint = tk.Label(p, text="⚡  " + self.tr("GUI_FAST_VERIFY_HINT", "Fast verification enabled (estimated check)."), font=("Sans", 9, "bold"), fg="#10b981", anchor="w", justify="left")
-    
             self.prog_box = tk.Frame(p)
             self.prog_box.pack(fill="x")
             self.prog_var = tk.DoubleVar(value=0)
@@ -84,16 +78,6 @@ class FlashTab(tk.Frame):
             self.status_lbl.pack(fill="x")
             self.hash_lbl = tk.Label(self.prog_box, text="", font=("Monospace", 8, "bold"), anchor="w")
             self.hash_lbl.pack(fill="x", pady=(1, 2))
-            self.confirm_box = tk.Frame(p, bd=0, relief="flat", padx=14, pady=12, bg="#450a0a", highlightbackground="#ef4444", highlightthickness=3)
-            self.lbl_conf = tk.Label(self.confirm_box, text="", fg="#ffffff", bg="#450a0a", font=("Sans", 10, "bold"), anchor="w", justify="left")
-            self.lbl_conf.pack(fill="x", pady=(0, 8))
-            cr = tk.Frame(self.confirm_box, bg="#450a0a"); cr.pack(fill="x")
-            tk.Label(cr, text="👉 Escribe YES en mayúsculas para confirmar:", fg="#fde047", bg="#450a0a", font=("Sans", 10, "bold")).pack(side="left", padx=(0, 10))
-            self.ent_yes = tk.Entry(cr, font=("Monospace", 11, "bold"), width=8, justify="center", bg="#ffffff", fg="#0f172a", insertbackground="#0f172a", relief="solid", bd=2, highlightbackground="#ef4444", highlightthickness=2); self.ent_yes.pack(side="left", padx=(0, 10))
-            self.btn_yes = tk.Button(cr, text="Confirmar y Ejecutar", state="disabled", bg="#dc2626", fg="#ffffff", font=("Sans", 9, "bold"), padx=10, pady=2); self.btn_yes.pack(side="left", padx=(0, 6))
-            tk.Button(cr, text="Cancelar", bg="#334155", fg="#ffffff", font=("Sans", 9), padx=8, pady=2, command=lambda: (setattr(self, "_in_confirm", False), self.confirm_box.pack_forget())).pack(side="left")
-            self.ent_yes.bind("<KeyRelease>", lambda e: self.btn_yes.config(state="normal" if self.ent_yes.get().strip() == "YES" else "disabled"))
-    
             self.mode_box = tk.Frame(p, bd=1, relief="flat", highlightthickness=1, padx=12, pady=10)
             self.ed_row = tk.Frame(self.mode_box)
             self.upd_row = tk.Frame(self.mode_box)
@@ -109,11 +93,79 @@ class FlashTab(tk.Frame):
             self.lbl_def_link = tk.Label(self.repo_row, text="", font=("Sans", 10, "underline"), fg="#38bdf8", cursor="hand2", anchor="w")
             self.lbl_def_link.pack(side="left")
             self.lbl_def_link.bind("<Button-1>", lambda e: __import__("webbrowser").open(json.loads((ROOT_DIR / "share/urls.json").read_text()).get(self.selected_card or "definitive", "")))
+            self.cache_bar = tk.Frame(p)
+            self.cache_bar.pack(fill="x", side="bottom", pady=(8, 0))
+            self.lbl_cache_stat = tk.Label(self.cache_bar, text="", font=("Sans", 8), anchor="w")
+            self.lbl_cache_stat.pack(side="left")
+            self.btn_clear_cache = make_pill_btn(self.cache_bar, "🗑️  " + self.tr("GUI_CACHE_CLEAR_BTN", "Clear cache"), self.on_clear_cache, bg="#334155", fg="#f8fafc", hover="#dc2626", pad_x=10, font=("Sans", 8, "bold"))
+            self.btn_clear_cache.pack(side="right")
+            self.btn_open_cache = make_pill_btn(self.cache_bar, "📂", self.on_open_cache, bg="#334155", fg="#f8fafc", hover="#475569", pad_x=8, font=("Sans", 8, "bold"))
+            self.btn_open_cache.pack(side="right", padx=(0, 6))
+
             self.drive_var.trace_add("write", lambda *_: self._update_drive_alert())
             self.refresh_drives()
+            self._update_cache_bar()
             self.after(3000, self._hotplug_watch)
             self.after(10, lambda: (self.select_card(None), self._on_toggle_fast_verify()))
 
+    def _cache_stats(self):
+            cdir = config.get_paths()["img"]
+            if not cdir.is_dir():
+                return 0, 0
+            exts = (".img", ".zip", ".xz", ".7z", ".gz", ".part")
+            files = [f for f in cdir.iterdir() if f.is_file() and f.name.lower().endswith(exts)]
+            return len(files), sum(f.stat().st_size for f in files)
+
+    def _update_cache_bar(self):
+            if not hasattr(self, "lbl_cache_stat"):
+                return
+            cnt, total_b = self._cache_stats()
+            sz_txt = f"{total_b / (1024**3):.2f} GB" if total_b >= 1024**3 else (f"{total_b / (1024**2):.1f} MB" if total_b > 0 else "0 B")
+            lbl = self.tr("GUI_CACHE_LBL", "Downloaded image cache:")
+            self.lbl_cache_stat.config(text=f"💾 {lbl} {cnt} ({sz_txt})")
+            if hasattr(self, "btn_clear_cache"):
+                self.btn_clear_cache.set_enabled(cnt > 0 and not getattr(self, "busy", False))
+
+    def on_open_cache(self):
+            if getattr(self, "busy", False):
+                return
+            cdir = config.get_paths()["img"]
+            cdir.mkdir(parents=True, exist_ok=True)
+            try:
+                if os.name == "nt":
+                    os.startfile(str(cdir))
+                elif __import__("sys").platform == "darwin":
+                    subprocess.Popen(["open", str(cdir)])
+                else:
+                    subprocess.Popen(["xdg-open", str(cdir)])
+            except Exception as ex:
+                messagebox.showerror("Nexus Sonda", str(ex))
+
+    def on_clear_cache(self):
+            if getattr(self, "busy", False):
+                return
+            cnt, total_b = self._cache_stats()
+            if cnt == 0:
+                self._update_cache_bar()
+                return
+            sz_txt = f"{total_b / (1024**3):.2f} GB" if total_b >= 1024**3 else f"{total_b / (1024**2):.1f} MB"
+            msg = self.tr("GUI_CACHE_CONFIRM", "Delete {cnt} cached image(s) and free {size}?").format(cnt=cnt, size=sz_txt)
+            if not messagebox.askyesno("Nexus Sonda", msg, icon="warning", parent=self.app):
+                return
+            cdir = config.get_paths()["img"]
+            exts = (".img", ".zip", ".xz", ".7z", ".gz", ".part")
+            for f in list(cdir.iterdir()):
+                if f.is_file() and f.name.lower().endswith(exts):
+                    try:
+                        f.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+            try:
+                (cdir / "cache_index.json").unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._update_cache_bar()
+            messagebox.showinfo("Nexus Sonda", self.tr("GUI_CACHE_CLEARED", "Image cache cleared successfully."), parent=self.app)
     def _on_toggle_fast_verify(self):
             if not hasattr(self, "fast_verify_hint"): return
             if getattr(self, "busy", False):
@@ -154,48 +206,18 @@ class FlashTab(tk.Frame):
                 self.fast_verify_hint.pack(fill="x", pady=(2, 4), after=self.bar)
             else:
                 self.fast_verify_hint.pack_forget()
-
     def _hover_flash_card(self, cid, on):
             if cid == self.selected_card or cid not in self.card_btns: return
             c = THEMES.get(self.cfg.get("THEME", "dark"), THEMES["dark"])
             f, _, _ = self.card_btns[cid]
             f.configure(highlightthickness=2, highlightbackground=c["btn"] if on else c["border"])
-
     def _sync_nexus_editions(self):
-            if getattr(self, "_ed_synced", False): return
-            self._ed_synced = True
-            def _bg():
-                try:
-                    pf = ROOT_DIR / "share/profiles/nexus.json"
-                    data = json.loads(pf.read_text(encoding="utf-8"))
-                    repo = data.get("repo", "Project-KOVA/psbbn-Nexus")
-                    res = subprocess.run([str(FETCH_BIN), "--list-assets", repo], capture_output=True, text=True, timeout=10)
-                    assets = json.loads(res.stdout).get("assets", [])
-                    if not assets: return
-                    new_eds = []
-                    for a in assets:
-                        lbl = a.rsplit(".", 1)[0].replace("PSBBN-Nexus-", "").replace("PSBBN-", "")
-                        lbl = lbl.rsplit("-v", 1)[0].replace("-", " ").strip() or a
-                        new_eds.append({"id": a, "label": lbl})
-                    data["editions"] = new_eds
-                    try: (config.get_paths()["cfg"] / "nexus_editions.json").write_text(json.dumps(new_eds, indent=2) + "\n", encoding="utf-8")
-                    except Exception: pass
-                    def _ui():
-                        self.ed_map = {e["label"]: e["id"] for e in new_eds}
-                        m = self.ed_menu["menu"]; m.delete(0, "end")
-                        for e in new_eds:
-                            m.add_command(label=e["label"], command=lambda l=e["label"]: (self.nexus_ed_var.set(self.ed_map[l]), self.ed_lbl_var.set(l), self.select_card("universal")))
-                        self.ed_lbl_var.set(new_eds[0]["label"]); self.nexus_ed_var.set(new_eds[0]["id"])
-                        self.log(f"[GITHUB] Ediciones sincronizadas: {[e['label'] for e in new_eds]}")
-                    self.after(0, _ui)
-                except Exception as ex:
-                    self.after(0, lambda m=str(ex): self.log(f"[GITHUB] Sync omitido: {m}"))
-            threading.Thread(target=_bg, daemon=True).start()
-
+        if getattr(self, "_ed_synced", False): return
+        self._ed_synced = True
+        threading.Thread(target=sync_nexus_editions_bg, args=(self,), daemon=True).start()
     def select_card(self, cid):
             if getattr(self, "busy", False): return
             self.selected_card = cid; self.app.selected_card = cid
-            if not getattr(self, "_in_confirm", False): self.confirm_box.pack_forget()
             self.btn_dl.pack_forget(); self.btn_fl.pack_forget(); self.chk_fast_verify.pack_forget(); self.fast_verify_hint.pack_forget()
             if cid in ("definitive", "renavi"):
                 self.drv_row.pack_forget(); self.drv_warn_lbl.pack_forget(); self.prog_box.pack_forget()
@@ -228,8 +250,6 @@ class FlashTab(tk.Frame):
                     msg_def = self.tr("GUI_DEF_READY", "✅  PSBBN Definitive ready in its isolated folder (will auto-update on launch).")
                 else:
                     msg_def = self.tr("GUI_DEF_ISO", "ℹ️  Downloads and runs isolated in its own folder without installing files on your system (the official installer handles its dependencies if missing).")
-                if not config.IS_PORTABLE:
-                    msg_def += "\n\n" + self.tr("GUI_PORT_TIP", "💡 Want to avoid re-downloading images and tools? Allow Sonda to create sonda-portable-data/ in Settings")
                 self.lbl_clean_hint.config(text=msg_def)
                 self.lbl_clean_hint.pack(fill="x", pady=(0, 8))
                 self.lbl_repo_pre.config(text=self.tr("GUI_REPO_PREFIX", "💡  Official repository:"))
@@ -261,182 +281,114 @@ class FlashTab(tk.Frame):
                 t_l.configure(bg=bg_c, fg=fg_t)
                 d_l.configure(bg=bg_c, fg=fg_d)
             self.update_idletasks()
-
     def ask_inline(self, dev_info, desc, cb):
-            dlg = tk.Toplevel(self.app)
-            dlg.title("Nexus Sonda — Confirmación")
-            dlg.resizable(False, False)
-            dlg.transient(self.app)
-            dlg.configure(bg="#450a0a", padx=18, pady=14, highlightbackground="#ef4444", highlightthickness=2)
-            tk.Label(dlg, text=f"⚠️  DISCLAIMER: Todos los datos de las particiones afectadas en {dev_info} se perderán de forma irreversible.\n\nOperación: {desc}", fg="#ffffff", bg="#450a0a", font=("Sans", 10, "bold"), anchor="w", justify="left", wraplength=460).pack(fill="x", pady=(0, 12))
-            cr = tk.Frame(dlg, bg="#450a0a"); cr.pack(fill="x")
-            tk.Label(cr, text="👉 Escribe YES en mayúsculas:", fg="#fde047", bg="#450a0a", font=("Sans", 10, "bold")).pack(side="left", padx=(0, 8))
-            ent = tk.Entry(cr, font=("Monospace", 11, "bold"), width=8, justify="center", bg="#ffffff", fg="#0f172a", insertbackground="#0f172a", relief="solid", bd=2)
-            ent.pack(side="left", padx=(0, 10))
-            def _go(event=None):
-                if ent.get().strip() == "YES":
-                    dlg.destroy()
-                    cb()
-            btn_ok = tk.Button(cr, text="Confirmar", state="disabled", bg="#dc2626", fg="#ffffff", font=("Sans", 9, "bold"), padx=10, pady=3, command=_go)
-            btn_ok.pack(side="left", padx=(0, 6))
-            tk.Button(cr, text="Cancelar", bg="#334155", fg="#ffffff", font=("Sans", 9), padx=8, pady=3, command=dlg.destroy).pack(side="left")
-            ent.bind("<KeyRelease>", lambda e: btn_ok.config(state="normal" if ent.get().strip() == "YES" else "disabled"))
-            ent.bind("<Return>", _go)
-            dlg.bind("<Escape>", lambda e: dlg.destroy())
-            dlg.update_idletasks()
-            px = self.app.winfo_rootx() + max(0, (self.app.winfo_width() - dlg.winfo_width()) // 2)
-            py = self.app.winfo_rooty() + max(0, (self.app.winfo_height() - dlg.winfo_height()) // 2)
-            dlg.geometry(f"+{px}+{py}")
-            dlg.grab_set()
-            ent.focus_force()
-
+        ask_inline_confirm(self.app, self.tr, dev_info, desc, cb)
+    def _iris_detect_target(self, target):
+        return iris_detect_target(self.app, target, self.tr)
+    def _confirm_and_start_update(self, sel_drv, dev, img):
+            if not _check_fit(img, dev):
+                return
+            rc_i, det_img = self._iris_detect_target(img)
+            if rc_i != 0 or det_img.get("architecture") != "HYBRID_APA_EXFAT":
+                messagebox.showerror(self.tr("GUI_UPD_NOUPD_T", "Update without formatting"), self.tr("GUI_UPD_IMG_BAD", "The selected image is not a valid Hybrid APA + exFAT system to update."))
+                return
+            rc_d, det_dev = self._iris_detect_target(dev)
+            if rc_d < 0:
+                return
+            if rc_d != 0 or det_dev.get("architecture") != "HYBRID_APA_EXFAT":
+                messagebox.showerror(self.tr("GUI_UPD_NOUPD_T", "Update without formatting"), self.tr("GUI_UPD_DEV_BAD", "The target drive does not contain a compatible Hybrid APA + exFAT system (or it is Pure APA). Use a clean install."))
+                return
+            p_img = det_img.get("profile", "unknown")
+            p_dev = det_dev.get("profile", "unknown")
+            if p_img in ("nexus", "definitive") and p_dev in ("nexus", "definitive") and p_img != p_dev:
+                messagebox.showerror(self.tr("GUI_PROF_MISMATCH_T", "Incompatible profile"), self.tr("GUI_PROF_MISMATCH_UPD", "Cannot update: the drive is [{dev}] and the image is [{img}].").format(dev=p_dev, img=p_img))
+                return
+            ok_iris = messagebox.askokcancel(
+                self.tr("GUI_UPD_EXP_T", "Nexus Sonda — Update [EXPERIMENTAL]"),
+                self.tr("GUI_UPD_EXP_LOCAL", "⚠️ [EXPERIMENTAL] Update without formatting\n\n🔭 Iris detected:\n• Target drive: {dev} (Hybrid APA + exFAT)\n• Image: {img} ({name})\n\nOnly the system will be updated; your games partition is not touched.\nClick OK if this is correct or Cancel to abort.").format(dev=p_dev, img=p_img, name=Path(img).name),
+                icon="warning",
+                parent=self.app,
+            )
+            if not ok_iris:
+                return
+            self.ask_inline(sel_drv, self.tr("GUI_UPD_DESC_LOCAL", "Update system ({name}) WITHOUT formatting exFAT").format(name=Path(img).name), lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive...")), threading.Thread(target=self._run_flash_worker, args=(img, dev, "--update"), daemon=True).start()))
     def on_update_nondestructive(self):
             sel = self.drive_var.get()
-            if not sel or "[SO PROTEGIDO]" in sel:
+            if not sel or TAG_PROTECTED in sel:
                 messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
             dev = sel.split()[0].strip()
-            img = pick_file("Imagen PSBBN")
-            if not img or not _check_fit(img, dev): return
-            u_flag = "--update"
-            self.ask_inline(sel, f"Flashear sistema ({Path(img).name}) SIN formatear exFAT", lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive...")), threading.Thread(target=self._run_flash_worker, args=(img, dev, u_flag), daemon=True).start()))
-
+            if self.selected_card == "universal":
+                ans = messagebox.askyesnocancel(
+                    self.tr("GUI_UPD_NEXUS_T", "Update PSBBN Nexus [EXPERIMENTAL]"),
+                    self.tr(
+                        "GUI_UPD_NEXUS_Q",
+                        "Do you want to download the new PSBBN Nexus version to update?\n\n"
+                        "• Yes: Download new version / use cache\n"
+                        "• No: Use local image (.img / .zip)\n"
+                        "• Cancel: Exit / Abort",
+                    ).replace("\\n", "\n"),
+                    parent=self.app,
+                )
+                if ans is None:
+                    return
+                if ans:
+                    self._set_busy(True); self.status_lbl.config(text=self.tr("GUI_CHECKING_CACHE", "Checking cache and version..."))
+                    threading.Thread(target=self._prep_dl_nexus, args=(sel, dev, "--update"), daemon=True).start()
+                    return
+            img = pick_file(self.tr("GUI_PICK_IMG_NEXUS", "PSBBN image"))
+            if not img:
+                return
+            self._confirm_and_start_update(sel, dev, img)
     def on_download(self):
             if self.selected_card == "definitive":
                 self.log("[CMD] nexus-sonda --launch-definitive")
                 env_d = dict(os.environ, SONDA_DEF_DIR=str(config.get_paths()["img"].parent / "PSBBN-Definitive-English-Patch"))
-                subprocess.Popen(["x-terminal-emulator", "-e", str(SONDA_BIN), "--launch-definitive"], env=env_d); return
+                appimg = os.environ.get("APPIMAGE")
+                if appimg and os.path.isfile(appimg):
+                    cmd_d = [appimg, "--launch-definitive"]
+                elif getattr(__import__("sys"), "frozen", False):
+                    cmd_d = [__import__("sys").executable, "--launch-definitive"]
+                else:
+                    cmd_d = [__import__("sys").executable, str(SONDA_PY), "--launch-definitive"]
+                open_terminal(cmd_d, env=env_d, log_fn=self.log); return
             sel_drv = self.drive_var.get()
-            if not sel_drv or "[SO PROTEGIDO]" in sel_drv:
+            if not sel_drv or TAG_PROTECTED in sel_drv:
                 messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
             dev = sel_drv.split()[0].strip()
             if self.selected_card != "universal":
-                messagebox.showinfo("Nexus Sonda", "PSBBN ReNavi: Próximamente / Coming Soon."); return
-            self._set_busy(True); self.status_lbl.config(text="Comprobando caché y versión...")
-            threading.Thread(target=self._prep_dl_nexus, args=(sel_drv, dev), daemon=True).start()
-
-    def _prep_dl_nexus(self, sel_drv, dev):
-            import json
-            repo = json.loads((ROOT_DIR / "share/profiles/nexus.json").read_text()).get("repo", "Project-KOVA/psbbn-Nexus")
-            cache_dir = config.get_paths()["img"]; cache_dir.mkdir(parents=True, exist_ok=True)
-            kw = self.nexus_ed_var.get() or "Official-Sony"
-            try:
-                tag = subprocess.run([str(FETCH_BIN), "--check-tag", repo], capture_output=True, text=True, timeout=8).stdout.strip()
-            except Exception:
-                tag = ""
-            idx_f = cache_dir / "cache_index.json"
-            try: idx_data = json.loads(idx_f.read_text(encoding="utf-8")) if idx_f.exists() else {}
-            except Exception: idx_data = {}
-            c_key = f"{repo}::{kw}"
-            entry = idx_data.get(c_key, {})
-            c_path = (cache_dir / entry["file"]) if entry.get("file") else None
-            if not (c_path and c_path.is_file() and c_path.stat().st_size > 10485760):
-                c_path = next((x for x in sorted(cache_dir.glob("*.img"), key=lambda f: f.stat().st_mtime, reverse=True) if x.stat().st_size > 10485760), None)
-            reuse_path = None
-            if c_path and c_path.is_file():
-                c_tag = entry.get("tag", "")
-                is_latest = bool(tag and c_tag == tag)
-                v_txt = f"última versión ({tag})" if is_latest else f"imagen local en caché (online: {tag or 'desconocida'})"
-                ans = [None]; ev = threading.Event()
-                self.after(0, lambda: (ans.__setitem__(0, messagebox.askyesnocancel("Caché PSBBN Nexus", f"Ya tienes {v_txt}:\n{c_path.name}\n\n• Sí: Reutilizar imagen en caché\n• No: Descargar de nuevo desde GitHub\n• Cancelar: Abortar")), ev.set()))
-                ev.wait()
-                if ans[0] is None:
-                    self.after(0, lambda: (self._set_busy(False), self.status_lbl.config(text=self.tr("GUI_READY", "Ready.")))); return
-                if ans[0]:
-                    reuse_path = str(c_path)
-                    idx_data[c_key] = {"repo": repo, "edition": kw, "tag": c_tag or tag, "file": c_path.name}
-                    try: idx_f.write_text(json.dumps(idx_data, indent=2) + "\n", encoding="utf-8")
-                    except Exception: pass
-            def _confirm_step():
-                self._set_busy(False)
-                self.status_lbl.config(text=self.tr("GUI_READY", "Ready."))
-                if reuse_path:
-                    if not _check_fit(reuse_path, dev): return
-                    self.ask_inline(sel_drv, f"Formatear y flashear (caché): {Path(reuse_path).name}", lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive...")), threading.Thread(target=self._run_flash_worker, args=(reuse_path, dev), daemon=True).start()))
-                else:
-                    self.ask_inline(sel_drv, f"Descargar ({kw}) y formatear disco completo", lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text="Descargando PSBBN Nexus..."), threading.Thread(target=self._worker_dl_nexus, args=(dev, tag), daemon=True).start()))
-            self.after(0, _confirm_step)
-
-    def _worker_dl_nexus(self, dev, tag=""):
-            import json
-            repo = json.loads((ROOT_DIR / "share/profiles/nexus.json").read_text()).get("repo", "Project-KOVA/psbbn-Nexus")
-            cache_dir = config.get_paths()["img"]; cache_dir.mkdir(parents=True, exist_ok=True)
-            kw = self.nexus_ed_var.get() or "Official-Sony"
-            idx_f = cache_dir / "cache_index.json"
-            try: idx_data = json.loads(idx_f.read_text(encoding="utf-8")) if idx_f.exists() else {}
-            except Exception: idx_data = {}
-            c_key = f"{repo}::{kw}"
-            proc = subprocess.Popen([str(FETCH_BIN), repo, ".img.xz,.zip,.img", str(cache_dir), kw], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            sha_state = "NONE"; dl_err = ""
-            for line in proc.stderr:
-                st = line.strip()
-                if st == "STEP:VERIFY_DL":
-                    self.after(0, lambda: self.status_lbl.config(text=self.tr("GUI_VERIFY_DL", "⏳ Comprobando hash SHA-256 de la descarga, espere por favor...")))
-                elif st == "STEP:EXTRACT_DL":
-                    self.after(0, lambda: self.status_lbl.config(text=self.tr("GUI_EXTRACT_DL", "📦 Descomprimiendo imagen, espere por favor...")))
-                elif st == "SHA256:OK": sha_state = "OK"
-                elif st.startswith("FETCH_ERR:"): dl_err = st.split(":", 1)[1]
-                elif st.startswith("PROGRESS:"):
-                    v = float(st.split(":",1)[1].split("%")[0])
-                    self.after(0, lambda val=v: (self.prog_var.set(val), self.status_lbl.config(text=f"Descargando imagen: {int(val)}%")))
-            img = proc.stdout.read().strip(); rc_dl = proc.wait()
-            if rc_dl != 0 or not img:
-                if "SHA256" in dl_err:
-                    m_dl = self.tr("GUI_ERR_DL_SHA", "Downloaded file failed SHA-256 integrity check and was removed.")
-                elif "not found" in dl_err:
-                    m_dl = self.tr("GUI_ERR_DL_404", "Requested release asset was not found on GitHub.")
-                else:
-                    m_dl = self.tr("GUI_ERR_DL_NET", "Download failed or was interrupted (network error or GitHub unreachable).")
-                self.after(0, lambda m=m_dl: (self._set_busy(False), self.select_card(self.selected_card), self.status_lbl.config(text=m), messagebox.showerror("Nexus Sonda — Error", m))); return
-            idx_data[c_key] = {"repo": repo, "edition": kw, "tag": tag, "file": Path(img).name}
-            try: idx_f.write_text(json.dumps(idx_data, indent=2) + "\n", encoding="utf-8")
-            except Exception: pass
-            dl_msg = ("✔ Descarga SHA-256 OK — Escribiendo imagen en disco...", "#10b981") if sha_state == "OK" else ("ℹ Descarga OK (sin SHA256SUMS en origen) — Escribiendo imagen...", "#38bdf8")
-            self.after(0, lambda m=dl_msg: (self.hash_lbl.config(text=m[0], fg=m[1]), self.prog_var.set(0), self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive..."))))
-            self._run_flash_worker(img, dev)
-
+                messagebox.showinfo("Nexus Sonda", self.tr("GUI_RENAVI_SOON", "PSBBN ReNavi: Coming Soon.")); return
+            self._set_busy(True); self.status_lbl.config(text=self.tr("GUI_CHECKING_CACHE", "Checking cache and version..."))
+            threading.Thread(target=self._prep_dl_nexus, args=(sel_drv, dev, "--flash-nexus"), daemon=True).start()
+    def _prep_dl_nexus(self, sel_drv, dev, mode_flag="--flash-nexus"):
+        prep_dl_nexus_worker(self, sel_drv, dev, mode_flag)
     def _hotplug_watch(self):
-            try:
-                if not getattr(self, "busy", False) and not getattr(self, "_scanning_drives", False) and getattr(self.app, "active_page", "flash") == "flash":
-                    devs = sorted(x.name for x in Path("/sys/block").iterdir() if not x.name.startswith(("loop", "ram", "sr", "dm-")))
-                    if getattr(self, "_last_sys_devs", None) is None:
-                        self._last_sys_devs = devs
-                    elif devs != self._last_sys_devs:
-                        self._last_sys_devs = devs
-                        self.refresh_drives()
-            except Exception:
-                pass
-            self.after(3000, self._hotplug_watch)
-
+        try:
+            if not getattr(self, "busy", False) and not getattr(self, "_scanning_drives", False) and getattr(self.app, "active_page", "flash") == "flash":
+                devs = sorted(x.split()[0] for x in scan_physical_drives_labels()) if os.name == "nt" else sorted(x.name for x in Path("/sys/block").iterdir() if not x.name.startswith(("loop", "ram", "sr", "dm-")))
+                if getattr(self, "_last_sys_devs", None) is None:
+                    self._last_sys_devs = devs
+                elif devs != self._last_sys_devs:
+                    self._last_sys_devs = devs
+                    self.refresh_drives()
+        except Exception:
+            pass
+        self.after(3000, self._hotplug_watch)
     def refresh_drives(self):
-            if getattr(self, "_scanning_drives", False): return
-            self._scanning_drives = True
-            seq = getattr(self, "_scan_seq", 0) + 1
-            self._scan_seq = seq
-            self.drive_var.set(self.tr("GUI_SCANNING_DRIVES", "Escaneando..."))
-            if hasattr(self, "btn_refresh"):
-                self.btn_refresh.set_enabled(False)
-            def _fmt_sz(b):
-                for u in ("B", "K", "M", "G", "T"):
-                    if b < 1024: return f"{b:.1f}{u}" if u != "B" else f"{int(b)}B"
-                    b /= 1024.0
-                return f"{b:.1f}P"
-            def _bg():
+        if getattr(self, "_scanning_drives", False): return
+        self._scanning_drives = True
+        seq = getattr(self, "_scan_seq", 0) + 1
+        self._scan_seq = seq
+        self.drive_var.set(self.tr("GUI_SCANNING_DRIVES", "Scanning drives..."))
+        if hasattr(self, "btn_refresh"):
+            self.btn_refresh.set_enabled(False)
+        def _bg():
+            try:
+                items = scan_physical_drives_labels()
+            except Exception as ex:
                 items = []
-                try:
-                    raw = subprocess.check_output(["lsblk", "-b", "-J", "-d", "-o", "PATH,SIZE,MODEL"], text=True, timeout=6)
-                    for d in json.loads(raw).get("blockdevices", []):
-                        path = d.get("path", "")
-                        if any(x in path for x in ("/loop", "/ram", "/sr")): continue
-                        sz = int(d.get("size") or 0)
-                        if sz <= 0: continue
-                        chk = subprocess.run([str(OSDETECT_BIN), "--json", path], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, start_new_session=True)
-                        tag = "[LIBRE]" if chk.returncode == 0 else "[SO PROTEGIDO]"
-                        items.append(f"{path}  ({_fmt_sz(sz)})  {(d.get('model') or 'Disk').strip()[:24]}  {tag}")
-                except Exception as ex:
-                    self.after(0, lambda m=str(ex): self.log(f"[DRIVES] Scan warn: {m}"))
-                self.after(0, lambda: self._apply_drive_scan(seq, items))
-            threading.Thread(target=_bg, daemon=True).start()
-
+                self.after(0, lambda m=str(ex): self.log(f"[DRIVES] Scan warn: {m}"))
+            self.after(0, lambda: self._apply_drive_scan(seq, items))
+        threading.Thread(target=_bg, daemon=True).start()
     def _apply_drive_scan(self, seq, items):
             self._scanning_drives = False
             if seq != getattr(self, "_scan_seq", 0): return
@@ -444,20 +396,19 @@ class FlashTab(tk.Frame):
                 self.btn_refresh.set_enabled(True)
             menu = self.drive_menu["menu"]; menu.delete(0, "end")
             for it in items: menu.add_command(label=it, command=lambda v=it: self.drive_var.set(v))
-            self.drive_var.set(next((i for i in items if "[LIBRE]" in i), items[0] if items else "Sin discos"))
-            self._has_free_drive = any("[LIBRE]" in i for i in items)
+            self.drive_var.set(next((i for i in items if TAG_FREE in i), items[0] if items else self.tr("GUI_NO_DISKS", "No drives")))
+            self._has_free_drive = any(TAG_FREE in i for i in items)
             self._update_drive_alert()
             if hasattr(self, "btn_refresh"):
                 self.btn_refresh.bg = "#059669"; self.btn_refresh.hover = "#047857"
                 self.btn_refresh.set_text("✔  " + self.tr("GUI_REFRESH", "Refresh"))
                 self.btn_refresh.draw(self.btn_refresh.bg)
                 self.after(900, self._update_drive_alert)
-
     def _update_drive_alert(self):
             if not hasattr(self, "drv_warn_lbl"): return
             sel = (self.drive_var.get() or "").strip()
-            has_free = getattr(self, "_has_free_drive", "[LIBRE]" in sel)
-            is_prot = ("[SO PROTEGIDO]" in sel) or (not has_free and bool(sel) and sel != "Escaneando...")
+            has_free = getattr(self, "_has_free_drive", TAG_FREE in sel)
+            is_prot = (TAG_PROTECTED in sel) or (not has_free and bool(sel) and sel != self.tr("GUI_SCANNING_DRIVES", "Scanning drives..."))
             if hasattr(self, "btn_refresh"):
                 if not has_free:
                     self.btn_refresh.bg = "#d97706"; self.btn_refresh.hover = "#b45309"
@@ -471,52 +422,31 @@ class FlashTab(tk.Frame):
                     self.drv_warn_lbl.pack(fill="x", pady=(0, 6), before=self.bar)
             else:
                 self.drv_warn_lbl.pack_forget()
-
     def _run_custom_with_tpl(self, img, dev, tpl_json):
             self._set_busy(True); self.prog_var.set(0); self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive..."))
-            def _after_flash(rc, out):
-                if rc != 0:
-                    self._on_flash_done(rc, out); return
-                try:
-                    rj = json.loads(out.splitlines()[-1])
-                    if rj.get("image_sha256") and rj.get("disk_sha256") and rj["image_sha256"] != rj["disk_sha256"]:
-                        self._on_flash_done(4, out); return
-                except Exception:
-                    pass
-                exlab = ROOT_DIR / "lib" / "exfatlab.sh"
-                if exlab.exists():
-                    self.status_lbl.config(text="Reconstruyendo Partición 3 exFAT desde plantilla...")
-                    def _reb():
-                        elev = ["pkexec"] if (os.geteuid() != 0 and shutil.which("pkexec")) else []
-                        r2 = subprocess.run(elev + [str(exlab), "--rebuild-exfat", dev, "--template", tpl_json, "--confirm", "--json"], capture_output=True, text=True)
-                        self.after(0, lambda: self._on_flash_done(0 if r2.returncode == 0 else 5, out if r2.returncode == 0 else (r2.stdout or r2.stderr)))
-                    threading.Thread(target=_reb, daemon=True).start()
-                else:
-                    self._on_flash_done(0, out)
-            threading.Thread(target=self._run_flash_worker, args=(img, dev, "--flash-custom", _after_flash), daemon=True).start()
-
+            threading.Thread(target=self._run_flash_worker, args=(img, dev, "--flash-custom", None, ["--tpl", tpl_json]), daemon=True).start()
     def on_flash_local(self):
             sel_drv = self.drive_var.get()
-            if not sel_drv or "[SO PROTEGIDO]" in sel_drv:
+            if not sel_drv or TAG_PROTECTED in sel_drv:
                 messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
             dev = sel_drv.split()[0].strip()
-            img = pick_file("Seleccionar imagen PSBBN")
+            img = pick_file(self.tr("GUI_PICK_IMG", "Select PSBBN image"))
             if not img or not _check_fit(img, dev): return
             iris_bin = ROOT_DIR / "lib" / "iris.py"
-            res_det = subprocess.run(["python3", str(iris_bin), "--detect", "--json", img], capture_output=True, text=True)
+            res_det = subprocess.run(([__import__("sys").executable, "--internal-run", "iris", "--detect", "--json", img] if getattr(__import__("sys"), "frozen", False) else [__import__("sys").executable, str(iris_bin), "--detect", "--json", img]), capture_output=True, text=True)
             try:
                 det = json.loads(res_det.stdout or "{}")
             except Exception:
                 det = {}
             if res_det.returncode != 0:
-                messagebox.showerror("Imagen no válida", det.get("message") or (res_det.stderr or res_det.stdout or "El archivo seleccionado no es una imagen o archivo comprimido válido.").strip())
+                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), det.get("message") or (res_det.stderr or res_det.stdout or self.tr("GUI_IMG_INVALID_M", "The selected file is not a valid image or archive.")).strip())
                 return
             prof = det.get("profile", "unknown")
             arch = det.get("architecture", "UNKNOWN_OR_NON_APA")
             self.log(f"[IRIS] {img} -> profile={prof} arch={arch}")
             if arch == "UNKNOWN_OR_NON_APA":
-                messagebox.showerror("Imagen no compatible", "La imagen seleccionada no contiene una cabecera APA válida de PlayStation 2."); return
-            if self.selected_card == "custom":
+                messagebox.showerror(self.tr("GUI_IMG_INCOMPAT_T", "Incompatible image"), self.tr("GUI_IMG_INCOMPAT_M", "The selected image does not contain a valid PlayStation 2 APA header.")); return
+            if self.selected_card in ("custom", None):
                 plan = resolve_custom_iris_plan(self.app, det, self.tr)
                 if plan.get("action") == "cancel":
                     return
@@ -525,25 +455,7 @@ class FlashTab(tk.Frame):
                     return
                 if det.get("part3_has_data"):
                     st_msg = plan.get("status") or self.tr("GUI_IRIS_MSG_DATA", "🔭 Flashing hybrid system + exFAT with existing files...")
-                    def _start_preserve():
-                        pw = prompt_sudo_password(self.app, self.tr("GUI_SUDO_PROMPT", "Administrator privileges (sudo) are required to write to {dev}. Enter your user password:").format(dev=dev))
-                        if pw is None:
-                            return
-                        self._set_busy(True); self.prog_var.set(0); self.status_lbl.config(text=st_msg)
-                        fv = bool(getattr(self, "fast_verify_var", None) and self.fast_verify_var.get())
-                        threading.Thread(
-                            target=run_raw_hybrid_preserve_worker,
-                            args=(
-                                img, dev, pw, fv, prof,
-                                lambda v, mb: self.after(0, lambda val=v, m=mb: (self.prog_var.set(val), self.status_lbl.config(text=st_msg if int(val) <= 0 else self.tr("GUI_WRITING_DISK", "📀 Writing drive: {pct}%").format(pct=int(val)) + m))),
-                                lambda m: self.after(0, lambda msg=m: self.status_lbl.config(text=msg)),
-                                lambda: self.after(0, lambda: (self.status_lbl.config(text="100%"), self.hash_lbl.config(text=self.tr("GUI_VERIFYING_FAST", "⚡ Fast verification in progress...") if fv else self.tr("GUI_VERIFYING_DISK", "⏳ Verifying drive..."), fg="#fbbf24"))),
-                                lambda s: self.after(0, lambda msg=s: self.log(msg)),
-                                lambda rc, out: self.after(0, lambda: self._on_flash_done(rc, out)),
-                            ),
-                            daemon=True,
-                        ).start()
-                    self.ask_inline(sel_drv, f"Volcado directo [{plan['label']}]: {Path(img).name}", _start_preserve)
+                    self.ask_inline(sel_drv, f"Flashear [{plan['label']}]: {Path(img).name}", lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=st_msg), threading.Thread(target=self._run_flash_worker, args=(img, dev, "--flash"), daemon=True).start()))
                     return
                 flag = plan.get("flag", "--flash")
                 st_init = plan.get("status") or self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive...")
@@ -551,28 +463,32 @@ class FlashTab(tk.Frame):
                 return
             flag = "--flash"
             tag_lbl = "Pure APA Native" if arch == "PURE_APA_NATIVE" else prof
-            self.ask_inline(sel_drv, f"Formatear y flashear [{tag_lbl}]: {Path(img).name}", lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive...")), threading.Thread(target=self._run_flash_worker, args=(img, dev, flag), daemon=True).start()))
-
-    def _run_flash_worker(self, img, dev, mode_flag="--flash-nexus", done_cb=None):
+            self.ask_inline(sel_drv, self.tr("GUI_FLASH_DESC_LOCAL", "Format and flash [{tag}]: {name}").format(tag=tag_lbl, name=Path(img).name), lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive...")), threading.Thread(target=self._run_flash_worker, args=(img, dev, flag), daemon=True).start()))
+    def _run_flash_worker(self, img, dev, mode_flag="--flash-nexus", done_cb=None, extra_args=None):
             cb = done_cb or self._on_flash_done
+            try:
+                self._run_flash_worker_inner(img, dev, mode_flag, cb, extra_args)
+            except Exception as ex:
+                self.after(0, lambda m=str(ex): cb(1, m))
+    def _run_flash_worker_inner(self, img, dev, mode_flag, cb, extra_args):
             import shutil, shlex
             if hasattr(self, "chk_fast_verify"):
                 self.after(0, lambda: self.chk_fast_verify.config(state="disabled"))
-            v_args = ["--verify", "fast"] if getattr(self, "fast_verify_var", None) and self.fast_verify_var.get() else []
+            v_args = (["--verify", "fast"] if (mode_flag != "--update" and getattr(self, "fast_verify_var", None) and self.fast_verify_var.get()) else []) + (extra_args or [])
             pw_box = [None]; ev = threading.Event()
             self.after(80, lambda: (pw_box.__setitem__(0, prompt_sudo_password(self.app, self.tr("GUI_SUDO_PROMPT", "Administrator privileges (sudo) are required to write to {dev}. Enter your user password:").format(dev=dev))), ev.set()))
             ev.wait()
             if pw_box[0] is None:
                 self.after(0, lambda: cb(126, '{"status":"cancelled"}'))
                 return
-            proc = popen_elevated([str(SONDA_BIN), mode_flag, "--img", img, "--dev", dev] + v_args + ["--confirm", "--json"], pw_box[0])
-            for line in proc.stderr:
+            proc = popen_elevated(([__import__('sys').executable, mode_flag, "--img", img, "--dev", dev] if getattr(__import__('sys'), 'frozen', False) else [__import__('sys').executable, str(SONDA_PY), mode_flag, "--img", img, "--dev", dev]) + v_args + ["--confirm", "--json"], pw_box[0])
+            for line in iter(proc.stderr.readline, ""):
                 s = line.strip()
                 if s == "STEP:EXTRACT_IMG":
-                    msg_x = self.tr("GUI_EXTRACT_DL", "📦 Descomprimiendo imagen, espere por favor...")
+                    msg_x = self.tr("GUI_EXTRACT_DL", "📦 Decompressing image archive, please wait...")
                     self.after(0, lambda m=msg_x: self.status_lbl.config(text=m))
                 elif s == "VERIFYING_HASH":
-                    is_fast = bool(getattr(self, "fast_verify_var", None) and self.fast_verify_var.get())
+                    is_fast = (mode_flag != "--update") and bool(getattr(self, "fast_verify_var", None) and self.fast_verify_var.get())
                     msg_v = self.tr("GUI_VERIFYING_FAST", "⚡ Fast verification in progress (headers & ends, ~2s)...") if is_fast else self.tr("GUI_VERIFYING_DISK", "⏳ Verifying drive and calculating SHA-256 hash... Please be patient (this may take a few minutes).")
                     self.after(0, lambda m=msg_v: (self.status_lbl.config(text="100%"), self.hash_lbl.config(text=m, fg="#fbbf24")))
                 elif s == "STEP:EXPAND_FORMAT":
@@ -591,15 +507,21 @@ class FlashTab(tk.Frame):
             out = proc.stdout.read().strip(); rc = proc.wait()
             print(f"[FLASH-DEBUG] rc={rc} out={out!r}", flush=True)
             self.after(0, lambda: cb(rc, out))
-
+    def _prompt_keep_downloaded_image(self, dl_path: str):
+        prompt_keep_downloaded_image(self, dl_path)
     def _on_flash_done(self, rc, out):
             self._set_busy(False)
             if hasattr(self, "chk_fast_verify"): self.chk_fast_verify.config(state="normal")
             self.select_card(self.selected_card); self.log(out)
             if rc == 0:
-                self.prog_var.set(100); self.status_lbl.config(text="Flasheo completado correctamente.")
+                if os.name == "nt":
+                    try:
+                        self.app.deiconify(); self.app.lift(); self.app.focus_force()
+                    except Exception:
+                        pass
+                self.prog_var.set(100); self.status_lbl.config(text=self.tr("GUI_FLASH_DONE_ST", "Flashing completed successfully."))
                 try:
-                    res_j = json.loads(out.splitlines()[-1])
+                    res_j = json.loads(next(l for l in reversed(out.splitlines()) if l.strip().startswith("{")))
                     ih, dh = res_j.get("image_sha256", ""), res_j.get("disk_sha256", "")
                     if ih and dh:
                         if dh == "fast_verified":
@@ -608,7 +530,7 @@ class FlashTab(tk.Frame):
                             ok_h = (ih == dh)
                             self.hash_lbl.config(text=f"SHA-256 IMG: {ih[:16]}... | DISK: {dh[:16]}...  ->  {'OK ✔' if ok_h else 'ERROR ✖'}", fg="#10b981" if ok_h else "#ef4444")
                             if not ok_h:
-                                messagebox.showerror("Nexus Sonda — Error", "La verificación SHA-256 del disco escrito no coincide con la imagen."); return
+                                messagebox.showerror(self.tr("GUI_ERR_T", "Nexus Sonda — Error"), self.tr("GUI_VERIFY_MISMATCH", "The SHA-256 of the written disk does not match the image.")); return
                 except Exception:
                     pass
                 dev_f = (self.drive_var.get() or "").split()[0].strip()
@@ -620,12 +542,17 @@ class FlashTab(tk.Frame):
                     except Exception:
                         pass
                 if mnt_parts:
-                    if messagebox.askyesno("Nexus Sonda", "Disco flasheado y verificado correctamente.\n\nEl sistema ha montado automáticamente la partición de datos. ¿Desmontarla ahora para extraer la unidad con seguridad?"):
+                    if messagebox.askyesno("Nexus Sonda", self.tr("GUI_DONE_UNMOUNT_Q", "Drive flashed and verified successfully.\n\nThe system automatically mounted the data partition. Unmount it now so you can safely remove the drive?")):
                         for mp in mnt_parts:
                             subprocess.run(["udisksctl", "unmount", "-b", mp], capture_output=True)
-                        messagebox.showinfo("Nexus Sonda", "Unidad desmontada. Ya puedes extraerla con seguridad.")
+                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UNMOUNTED", "Drive unmounted. You can now remove it safely."))
                 else:
-                    messagebox.showinfo("Nexus Sonda", "Disco flasheado, expandido y verificado correctamente.\n\nYa puedes extraer la unidad con seguridad.")
+                    messagebox.showinfo("Nexus Sonda", self.tr("GUI_FLASH_DONE_MSG", "Drive flashed, expanded and verified successfully.\n\nYou can now safely eject the drive.").replace("\\n", "\n"))
+                pending_dl = getattr(self, "_pending_nexus_dl", None)
+                self._pending_nexus_dl = None
+                if pending_dl:
+                    self._prompt_keep_downloaded_image(pending_dl)
+                self._update_cache_bar()
             elif rc in (2, 126, 130):
                 msg_c = self.tr("GUI_ERR_CANCELLED", "Operation cancelled by user (code {rc}).").format(rc=rc)
                 self.status_lbl.config(text=msg_c); self.hash_lbl.config(text="")
@@ -637,19 +564,20 @@ class FlashTab(tk.Frame):
                     6: self.tr("GUI_ERR_OS_PROT", "Operation blocked: the selected drive contains an operating system or is in use (code {rc}).").format(rc=rc),
                     127: self.tr("GUI_ERR_AUTH", "Administrator authorization failed or is unavailable (code {rc}).").format(rc=rc),
                 }
-                msg_u = code_map.get(rc, out or f"Fallo en el flasheo (código {rc}).")
+                msg_u = code_map.get(rc, out or self.tr("GUI_FLASH_FAIL", "Flash failed (code {rc}).").format(rc=rc))
                 try:
-                    raw_m = json.loads(out.splitlines()[-1]).get("message", "")
+                    _j = json.loads(out.splitlines()[-1])
+                    raw_m = _j.get("error_code") or _j.get("message", "")
                     if "cannot_read_target_size" in raw_m:
-                        msg_u = "No se detectó ningún medio en la unidad seleccionada (0 bytes). Comprueba que la tarjeta o disco esté bien conectado y pulsa Refresh."
+                        msg_u = self.tr("GUI_ERR_NO_MEDIA", "No media detected in the selected drive (0 bytes). Check that the card or disk is properly connected and press Refresh.")
                     elif "target_too_small" in raw_m:
-                        msg_u = "El disco seleccionado es más pequeño que la imagen PSBBN. Usa una unidad de mayor capacidad."
+                        msg_u = self.tr("GUI_ERR_TOO_SMALL", "The selected drive is smaller than the PSBBN image. Use a larger drive.")
                     elif "geom_mismatch" in raw_m or "part3_missing" in raw_m:
-                        msg_u = "El disco no tiene una estructura PSBBN compatible para actualizar sin formatear. Usa Flash limpio en su lugar."
+                        msg_u = self.tr("GUI_ERR_GEOM", "The drive does not have a PSBBN structure compatible with a non-destructive update. Use a clean flash instead.")
                     elif "profile_mismatch" in raw_m:
-                        msg_u = "La imagen seleccionada no coincide con el perfil PSBBN elegido."
-                    elif raw_m and rc not in code_map:
-                        msg_u = f"{raw_m} (código {rc})"
+                        msg_u = self.tr("GUI_ERR_PROFILE", "The selected image does not match the chosen PSBBN profile.")
+                    elif raw_m:
+                        msg_u = self.tr("GUI_ERR_CODE", "{msg} (code {rc})").format(msg=raw_m, rc=rc)
                 except Exception:
                     pass
-                self.status_lbl.config(text=msg_u); self.hash_lbl.config(text="SHA-256: ERROR ✖", fg="#ef4444"); messagebox.showerror("Nexus Sonda — Error", msg_u)
+                self.status_lbl.config(text=msg_u); self.hash_lbl.config(text="SHA-256: ERROR ✖", fg="#ef4444"); messagebox.showerror(self.tr("GUI_ERR_T", "Nexus Sonda — Error"), msg_u)

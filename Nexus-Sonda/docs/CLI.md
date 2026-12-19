@@ -1,100 +1,210 @@
-# Nexus Sonda — Technical CLI & Progressive Integration Reference
+# Nexus Sonda — CLI Reference
 
-Nexus Sonda can be operated completely headless (without a GUI) from the terminal, automated in scripts, or integrated as standalone modules (`goldendisk.sh`, `dtr.py`, `iris.py`, `osdetect.sh`, `exfatlab.sh`, `notrash.sh`, `art.sh`, `fetch_release.py`).
+Headless operation, scripting and CI usage of `nexus-sonda` on **Linux** and **Windows 11**.
+For embedding the backend in your own frontend, see the [Developer & Integrator Guide](DEVELOPERS.md).
+For Windows-specific safety rules and the hardware-free test bench, see [WINDOWS.md](WINDOWS.md).
 
-All commands support machine-readable output (`--json` with `"schema_version": 1`, `--plain`, or `--quiet`), simulation (`--dry-run`), and explicit safety confirmation (`--confirm`).
+| | |
+| :--- | :--- |
+| **Entry point** | `bin/nexus-sonda` (Linux/AppImage) · `bin/nexus-sonda.py` · `nexus-sonda.exe` (Windows) |
+| **Machine output** | `--json` (Contract **v2**, `"schema_version": 2`) · `--plain` (`KEY=value`) · `--human` (default) |
+| **Safety switches** | `--dry-run` (zero writes) · `--confirm` (mandatory for any write) |
+| **Platform status** | Linux: stable · Windows 11: **experimental** (see [WINDOWS.md](WINDOWS.md)) |
+
+> Conventions used below: `$` is a normal-user shell on Linux, `#` a root shell, `PS>` an **elevated** PowerShell.
+> `/dev/sdX` and `\\.\PhysicalDriveN` are placeholders — **always** confirm the target with `--list-disks` first.
 
 ---
 
-## 1. Progressive Workflow — Step-by-Step Examples
+## 1. Command overview
 
-### Step 1 — Pre-Flight Drive & Image Inspection (Read-Only, Zero Risk)
+```text
+nexus-sonda [--gui]                                   Graphical interface (default with no arguments and no TTY)
+nexus-sonda --list-disks [--include-system] [--json]  Enumerate eligible physical drives
+nexus-sonda --detect <image|device> [--json|--plain]  Fast layout / profile detection (read-only)
+nexus-sonda --flash-clean   --img F --dev D ...       Clean flash + expand Partition 3 + exFAT format
+nexus-sonda --update-sys    --img F --dev D ...       Non-destructive system update (keeps Partition 3 data)
+nexus-sonda --fix-checksum  --dev D ...               Repair the APA header checksum only
+nexus-sonda --launch-definitive                       Clone/update and run PSBBN Definitive (Linux only)
+nexus-sonda --version | --help
+```
+
+Aliases kept for compatibility: `--flash`, `--flash-nexus`, `--flash-custom` → `--flash-clean`;
+`--update`, `--update-nexus`, `--update-custom` → `--update-sys`; `--fix-nexus`, `--fix-definitive` → `--fix-checksum`
+(the alias also pre-selects the profile).
+
+### Options
+
+| Option | Applies to | Description |
+| :--- | :--- | :--- |
+| `--img <file>` | flash, update | Source image: `.img`, `.img.xz`, `.zip`, `.tar.gz`, `.7z` (exactly one image per archive) |
+| `--dev <device>` | all writes | **Whole disk** (`/dev/sdX`, `/dev/nvme0n1`, `\\.\PhysicalDriveN`). Partitions are rejected |
+| `--profile <p>` | flash, update, fix | `auto` (default) · `nexus` · `definitive` · `custom` |
+| `--tpl <file>` | `--profile custom` | exFAT directory template (`.json` or `.bin`) |
+| `--verify <mode>` | flash, update | `strict` (default, full SHA-256 read-back) · `fast` (head + tail windows) |
+| `--dry-run` | all | Validate everything, write nothing |
+| `--confirm` | all writes | Required in non-interactive mode; without it the tool exits `2` |
+| `--json` / `--plain` / `--human` | all | Output format (`--plain` also accepts `-q`, `--quiet`) |
+| `--include-system` | `--list-disks` | Also list OS-protected drives (never writable) |
+
+---
+
+## 2. Step-by-step workflow
+
+### Step 1 — Discover and inspect (read-only, zero risk)
 
 ```bash
-# 1. Verify target block device does not host an active OS (exit 0 = safe, exit 6 = blocked)
-./lib/osdetect.sh /dev/sdX
-./lib/osdetect.sh --json /dev/sdX
-
-# 2. Fast profile & architecture detection (.img, .img.xz, .zip, .7z, .tar.gz, or /dev/sdX)
+# Linux
+./bin/nexus-sonda --list-disks --json
 ./bin/nexus-sonda --detect sample.img.xz
-
-# 3. Full structural MBR/APA/exFAT inspection
-./bin/nexus-sonda --inspect sample.img.xz
-python3 ./lib/iris.py --inspect --json /dev/sdX
+python3 ./lib/iris.py --inspect --json sample.zip        # full MBR/APA/exFAT structure
 ```
 
-### Step 2 — Dry-Run Simulation (`--dry-run`, Zero Writes)
-
-Runs the entire validation pipeline (device check, OS protection, logical sector size `512` bytes, capacity, profile match, and partition geometry) without unmounting or writing any sectors:
-
-```bash
-sudo ./bin/nexus-sonda --flash --img sample.img --dev /dev/sdX --verify fast --dry-run --json
-sudo ./bin/nexus-sonda --update --img sample.img --dev /dev/sdX --verify strict --dry-run --json
+```powershell
+# Windows 11 (elevated PowerShell)
+PS> .\nexus-sonda.exe --list-disks --json
+PS> .\nexus-sonda.exe --detect .\sample.img.xz
 ```
 
-### Step 3 — Production Execution (`--confirm`)
+`--detect`/`--inspect` report `architecture` (`HYBRID_APA_EXFAT` or `PURE_APA_NATIVE`), `profile`, and, for hybrid images,
+`part3_present`, `part3_has_data`, `part3_label`. Scripts should **warn or back up user files** when `part3_has_data` is true
+before running `--flash-clean`, which formats Partition 3.
 
-> **WARNING:** Raw disk operations require `sudo` / root privileges and `--confirm` in non-interactive mode. Replace `/dev/sdX` with your actual target drive.
+### Step 2 — Dry run (zero writes)
+
+Runs the whole validation pipeline — device exists and is a whole disk, not write-protected, logical sector size `512`,
+OS-drive protection, bus safety (Windows), capacity, profile match, partition geometry — without unmounting or writing:
 
 ```bash
-# Option A: Clean flash with fast verification (~2s head + mid + tail check)
-sudo ./bin/nexus-sonda --flash --img sample.img --dev /dev/sdX --verify fast --confirm
+sudo ./bin/nexus-sonda --flash-clean --img sample.img --dev /dev/sdX --verify fast   --dry-run --json
+sudo ./bin/nexus-sonda --update-sys  --img sample.img --dev /dev/sdX --verify strict --dry-run --json
+```
 
-# Option B: Clean flash with strict full SHA-256 bit-for-bit verification (default)
-sudo ./bin/nexus-sonda --flash --img sample.img --dev /dev/sdX --verify strict --confirm --json
+```powershell
+PS> .\nexus-sonda.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive3 --verify fast --dry-run --json
+```
 
-# Option C: Non-destructive system update (preserves Partition 3 exFAT user data)
-sudo ./bin/nexus-sonda --update --img sample.img --dev /dev/sdX --verify fast --confirm
+### Step 3 — Execute (`--confirm`)
 
-# Option D: Repair APA Sector 0 checksum only
+> **Warning.** Raw disk operations erase data and require `sudo`/Administrator. On Windows the CLI re-launches itself through UAC.
+> Test first on a virtual disk (see [WINDOWS.md](WINDOWS.md)); never use the only copy of your data as a test target.
+
+```bash
+# A. Clean flash, fast verification (head + tail windows)
+sudo ./bin/nexus-sonda --flash-clean --img sample.img --dev /dev/sdX --verify fast --confirm
+
+# B. Clean flash, strict full SHA-256 read-back (default), machine-readable
+sudo ./bin/nexus-sonda --flash-clean --img sample.img --dev /dev/sdX --verify strict --confirm --json
+
+# C. Non-destructive system update (preserves Partition 3 exFAT user data)
+sudo ./bin/nexus-sonda --update-sys --img sample.img --dev /dev/sdX --verify fast --confirm
+
+# D. Custom exFAT directory layout
+sudo ./bin/nexus-sonda --flash-clean --profile custom --tpl share/profiles/nexus.json \
+     --img sample.img --dev /dev/sdX --confirm
+
+# E. Repair the APA header checksum only
 sudo ./bin/nexus-sonda --fix-checksum --dev /dev/sdX --confirm
 ```
 
 ---
 
-## 2. General CLI & Desktop Integration Flags
+## 3. Output formats
 
-```bash
-./bin/nexus-sonda --gui               # Launch graphical interface (default)
-./bin/nexus-sonda --install-desktop   # Register desktop menu shortcut & icon
-./bin/nexus-sonda --launch-definitive # Clone/update and run official PSBBN Definitive
-./bin/nexus-sonda --version           # Print current version
-./bin/nexus-sonda --help              # Show full CLI help
+### `--json` (Contract v2)
+
+Progress goes to **stderr**, the single final object to **stdout** (see the [Developer Guide](DEVELOPERS.md#3-json-v2-schema--progress-stream) for all fields).
+
+```json
+{"schema_version": 2, "status": "ok", "action": "flash-clean", "profile": "nexus",
+ "device": "/dev/sdX", "part3": "/dev/sdX3", "checksum": "…", "verify_mode": "strict",
+ "image_sha256": "…64 hex…", "disk_sha256": "…64 hex…"}
 ```
 
----
+```json
+{"schema_version": 2, "status": "error", "code": 3,
+ "error_code": "target_too_small:…", "message": "Target drive is smaller than the source image (…)."}
+```
 
-## 3. Standalone Module Reference (`lib/`)
+### `--plain`
 
-| Exit Code | Meaning                                                                               |
-|:---------:|:------------------------------------------------------------------------------------- |
-| **`0`**   | Success (`status: "ok"`)                                                              |
-| **`2`**   | Unknown argument, invalid `--verify` mode, or missing `--confirm`                     |
-| **`3`**   | Image not found, non-APA image, profile mismatch, or target drive too small           |
-| **`4`**   | Raw write error or SHA-256 verification failure (`strict` or `fast`)                  |
-| **`5`**   | Partition expansion (`sfdisk`) or `exFAT` formatting failure                          |
-| **`6`**   | Target drive blocked (`osdetect.sh` OS partition detected, read-only, or busy volume) |
-
-In `HYBRID_APA_EXFAT` images, `iris.py` (`--detect` / `--inspect` with `--json`) also reports `part3_present`, `part3_has_data`, and `part3_label` in read-only mode so scripts can warn or back up user files before running `--flash` (which formats Partition 3).
-
-See **[Developer & Integrator Guide](DEVELOPERS.md)** for Python API integration (`iris.py`, `dtr.py`), JSON v1 schemas, and declarative distribution profiles.
+Stable `KEY=value` lines, one per field (`STATUS=ok`, `ACTION=…`, `PROFILE=…`, `DEVICE=…`, `CHECKSUM=…`, `VERIFY_MODE=…`, `IMAGE_SHA256=…`) — convenient for `eval`-free parsing in shell.
 
 ---
 
-## 4. Profile Selection & Legacy Compatibility Aliases
+## 4. Exit codes
 
-You can select a target profile explicitly with `--profile <auto|nexus|definitive|custom>` or use the built-in compatibility aliases:
+| Code | Meaning | Typical `error_code` values |
+| :---: | :--- | :--- |
+| **0** | Success (or dry-run passed) | — |
+| **1** | Target not found (`iris.py` only) | `not_found` |
+| **2** | CLI misuse | `unknown_arg`, `missing_action`, `invalid_verify_mode`, `confirmation_required_use_--confirm` |
+| **3** | Validation / geometry | `image_not_found`, `unknown_or_non_apa_image`, `profile_mismatch`, `target_too_small`, `unsupported_sector_size`, `update_requires_hybrid_apa_exfat`, `part3_missing`, `part3_not_exfat`, `geom_mismatch`, `image_shorter_than_system_region` |
+| **4** | I/O or verification | `dd_write_failed`, `verification_failed`, `dd_update_or_verify_failed:<type>:<detail>`; detail may carry `head_off_…`, `tail_off_…`, `off_<byte>_of_<total>`, `image_truncated:wrote_X_of_Y`, `win32_device_lost`, `win32_write_failed:…:err=<code>` |
+| **5** | Partition / format | `sfdisk_expand_failed`, `sfdisk_p3_failed`, `mkfs_exfat_failed` |
+| **6** | Safety block | `device_read_only`, `umount_busy`, `root_required`, OS drive, unsafe bus, busy volume |
+
+Always branch on the numeric `code` first and treat `error_code` as `<identifier>[:<detail>]`; the detail part is diagnostic and may grow.
+
+---
+
+## 5. Environment variables & settings
+
+| Name | Where | Effect |
+| :--- | :--- | :--- |
+| `SONDA_FLUSH_MIB` | environment | Windows raw writes: flush interval in MiB (default `8`, range `1–64`). Lower it (e.g. `2`) for fragile USB bridges |
+| `SONDA_DEF_DIR` | environment | Directory used by `--launch-definitive` (Linux) |
+| `DPI_FACTOR` | `settings.conf` | GUI on Windows: `auto` (default), `off`, or a number such as `1.25` |
+| `LANG`, `THEME`, `UI_SCALE`, `AUTO_UPDATE_CHECK` | `settings.conf` | GUI preferences. Linux: `~/.config/nexus-sonda/`; Windows: `%APPDATA%\nexus-sonda\`; portable mode: `sonda-portable-data/config/` |
+
+---
+
+## 6. Standalone modules (`lib/`)
+
+| Module | Use | Example |
+| :--- | :--- | :--- |
+| `iris.py` | Read-only inspector; checksum repair | `python3 lib/iris.py --detect --json sample.img` |
+| `goldendisk.py` | Flash / update / fix orchestration | `python3 lib/goldendisk.py --flash-clean --img … --dev … --confirm --json` |
+| `dtr.py` | Bounded 8 MiB streaming writer and verifier (legacy contract v1). Sub-commands: `write`, `verify`, `geom` | `python3 lib/dtr.py verify --img sample.img --dev /dev/sdX --bytes 67108864 --mode fast` |
+| `fetch_release.py` | Resolve official release assets (positional modes, no `--help`) | `python3 lib/fetch_release.py --list-assets <owner/repo> .img.xz,.zip` |
+| `notrash.sh` | Remove hidden `.Trash-*` folders (*Games Unavailable* fix) | `lib/notrash.sh` |
+
+---
+
+## 7. Scripting examples
+
+**Bash — fail-safe wrapper** (abort on any non-zero code, show the structured error):
 
 ```bash
-# Explicit profile selection
-sudo ./bin/nexus-sonda --flash --profile nexus --img sample.img --dev /dev/sdX --confirm
-sudo ./bin/nexus-sonda --update --profile custom --img sample.img --dev /dev/sdX --confirm
+#!/usr/bin/env bash
+set -euo pipefail
+dev="$1"; img="$2"
+out=$(sudo ./bin/nexus-sonda --flash-clean --img "$img" --dev "$dev" --verify strict --dry-run --json) \
+  || { echo "dry-run failed: $out" >&2; exit 1; }
+read -rp "Type YES to flash $dev: " ans; [ "$ans" = YES ] || exit 1
+sudo ./bin/nexus-sonda --flash-clean --img "$img" --dev "$dev" --verify strict --confirm --json
+```
 
-# Built-in compatibility aliases
-sudo ./bin/nexus-sonda --flash-nexus --img sample.img --dev /dev/sdX --confirm
-sudo ./bin/nexus-sonda --flash-custom --img sample.img --dev /dev/sdX --confirm
-sudo ./bin/nexus-sonda --update-nexus --img sample.img --dev /dev/sdX --confirm
-sudo ./bin/nexus-sonda --update-custom --img sample.img --dev /dev/sdX --confirm
-sudo ./bin/nexus-sonda --fix-nexus --dev /dev/sdX --confirm
-sudo ./bin/nexus-sonda --fix-definitive --dev /dev/sdX --confirm
+**PowerShell — progress and result:**
+
+```powershell
+$p = Start-Process .\nexus-sonda.exe -ArgumentList '--flash-clean','--img','.\sample.img','--dev','\\.\PhysicalDrive3','--confirm','--json' `
+     -RedirectStandardOutput out.json -RedirectStandardError err.log -Wait -PassThru -Verb RunAs
+$r = Get-Content out.json | ConvertFrom-Json
+if ($p.ExitCode -ne 0) { "failed: code=$($r.code) $($r.error_code)" }
+```
+
+**Python — parse the progress stream** (`PROGRESS:<pct>%|<done>/<total> MB` — `dtr.py` may print a space after `%|` — and `STEP:<name>`):
+
+```python
+import json, subprocess, sys
+cmd = [sys.executable, "lib/goldendisk.py", "--flash-clean", "--img", "sample.img",
+       "--dev", "/dev/sdX", "--confirm", "--json"]
+p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+for line in p.stderr:
+    if line.startswith("PROGRESS:"):
+        pct = int(line[9:].split("%")[0]); print("\r%3d%%" % pct, end="")
+    elif line.startswith("STEP:"):
+        print("\n", line.strip())
+result = json.loads(p.stdout.read()); print(result, "exit", p.wait())
 ```

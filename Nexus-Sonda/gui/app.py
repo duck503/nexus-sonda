@@ -3,20 +3,30 @@ import json, os, subprocess, tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import config
 from config import *
-from widgets import PillButton
+from widgets import PillButton, make_pill_btn
 from tab_flash import FlashTab
 from tab_extras import ExtrasTab
 from tab_settings import SettingsTab
 
-def make_pill_btn(parent, text, cmd, bg="#2563eb", fg="#ffffff", hover="#1d4ed8", pad_x=16, pad_y=8, font=("Sans", 10, "bold")):
-    return PillButton(parent, text, cmd, bg=bg, fg=fg, hover=hover, pad_x=pad_x, font=font)
+
+def _tls_context():
+    """Contexto TLS con verificacion de certificado (certifi si esta disponible, almacen del sistema si no)."""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
 
 class SondaApp(tk.Tk):
     def __init__(self):
             super().__init__(className="nexus-sonda")
             self.cfg = load_cfg()
+            set_dpi_cfg(self.cfg)
             self.i18n = load_lang(self.cfg.get("LANG", "en"))
-            self.tr = lambda k, fb="": self.i18n.get(k, fb)
+            self.tr = lambda k, fb="": self.i18n.get(k, fb).replace("\\n", "\n")
+            import workers as _wk; _wk.set_translator(self.tr)
             self.dev_mode = False
             self.selected_card = None
             self.busy = False
@@ -35,26 +45,44 @@ class SondaApp(tk.Tk):
             self.after(200, self._check_sys_deps)
 
     def _check_sys_deps(self):
+        if os.name == 'nt':
+            return
             import shutil
             req = {"git": "git", "sfdisk": "fdisk", "mkfs.exfat": "exfatprogs", "partprobe": "parted", "lsblk": "util-linux"}
             miss = sorted({pkg for cmd, pkg in req.items() if not shutil.which(cmd)})
             if miss:
-                self.log(f"[DEPS] Faltan paquetes: {', '.join(miss)}")
-                if messagebox.askyesno("Dependencias del sistema", f"Faltan paquetes necesarios: {', '.join(miss)}.\n\n¿Intentar instalarlos ahora con apt?"):
-                    subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-c", f"sudo apt-get update && sudo apt-get install -y {' '.join(miss)}; read -p 'Enter para cerrar...'"])
+                pk = ", ".join(miss)
+                self.log(self.tr("GUI_DEPS_LOG", "[DEPS] Missing packages: {pkgs}").format(pkgs=pk))
+                if messagebox.askyesno(self.tr("GUI_DEPS_T", "System dependencies"), self.tr("GUI_DEPS_Q", "Missing required packages: {pkgs}.\n\nTry to install them now with apt?").format(pkgs=pk)):
+                    import shlex
+                    subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-c", f"sudo apt-get update && sudo apt-get install -y {' '.join(miss)}; read -p {shlex.quote(self.tr('GUI_PRESS_ENTER', 'Press Enter to close...'))}"])
 
     def _apply_window_geometry(self):
             dims = {"small": (1140, 720, 840), "medium": (1320, 820, 950), "large": (1480, 900, 1040)}
             w, h_norm, _ = dims.get(self.ui_scale, dims["medium"])
-            self.geometry(f"{w}x{h_norm}")
             sw, sh = max(800, self.winfo_screenwidth()), max(600, self.winfo_screenheight())
-            self.minsize(min(760, sw - 32), min(540, sh - 48))
+            min_w, min_h = 760, 540
+            if dpi_factor() != 1.0:   # Windows con DPI > 100 %: mismas proporciones que en Linux, sin salirse de la pantalla
+                w, h_norm = min(px(w), sw - 24), min(px(h_norm), sh - 72)
+                min_w, min_h = px(min_w), px(min_h)
+            self.geometry(f"{w}x{h_norm}")
+            self.minsize(min(min_w, sw - 32), min(min_h, sh - 48))
 
     def _scale_fonts(self, root_w):
             import tkinter.font as tkfont
             mult = {"small": 1.0, "medium": 1.15, "large": 1.3}.get(self.ui_scale, 1.15)
+            fmin = 8 if os.name == "nt" else 9
+            mult *= ui_adjust(self.cfg)
+            if root_w is self and hasattr(self, "sidebar"):
+                self.sidebar.configure(width=px(220 * mult))
             for ch in root_w.winfo_children():
+                self._scale_child_pixels(ch)
                 try:
+                    if hasattr(ch, "_base_font") and hasattr(ch, "draw") and hasattr(ch, "cv"):
+                        fam, sz, wt = ch._base_font
+                        ch.font = (fam, max(fmin, int(round(sz * mult))), wt)
+                        ch.draw()
+                        continue
                     if not hasattr(ch, "_base_font"):
                         f = ch.cget("font")
                         if f:
@@ -62,30 +90,30 @@ class SondaApp(tk.Tk):
                             ch._base_font = (fo.actual("family"), abs(int(fo.actual("size"))), fo.actual("weight"))
                     if hasattr(ch, "_base_font"):
                         fam, sz, wt = ch._base_font
-                        ch.configure(font=(fam, max(9, int(round(sz * mult))), wt))
+                        ch.configure(font=(fam, max(fmin, int(round(sz * mult))), wt))
                 except Exception:
                     pass
                 self._scale_fonts(ch)
 
-    def set_scale(self, sc):
-            self.ui_scale = sc; self.cfg["UI_SCALE"] = sc; save_cfg(self.cfg)
-            self._apply_window_geometry(); self._scale_fonts(self); self._refresh_active_highlights()
-
-    def toggle_portable(self):
-            on_t = self.tr("GUI_BTN_PORT_ON","Folder sonda-portable-data/ enabled").lstrip("✅✔ ").strip()
-            off_t = self.tr("GUI_BTN_PORT_OFF","📁 Enable sonda-portable-data/ folder")
-            config.set_portable_mode(not config.IS_PORTABLE)
-            if config.IS_PORTABLE:
-                self.btn_port.config(text=on_t); self.lbl_port_chk.pack(side="left", padx=(8,0))
-                if hasattr(self,"ext_port_tip"): self.ext_port_tip.pack_forget()
-            else:
-                self.btn_port.config(text=off_t); self.lbl_port_chk.pack_forget()
-            save_cfg(self.cfg)
-            if self.selected_card: self.select_card(self.selected_card)
-
-    def set_lang(self, code):
-            self.cfg["LANG"] = code; save_cfg(self.cfg)
-            self._refresh_active_highlights(); messagebox.showinfo("Nexus Sonda", self.tr("GUI_LANG_SAVED"))
+    def _scale_child_pixels(self, ch):
+            """Compensa el DPI en padx/pady numericos (pixeles) de widgets tk. Linux: no hace nada."""
+            if dpi_factor() == 1.0 and not hasattr(ch, "_base_px"):
+                return
+            if not hasattr(ch, "_base_px"):
+                base = {}
+                for opt in ("padx", "pady"):   # wraplength NO: tab_flash lo ajusta dinamicamente al ancho del contenedor
+                    try:
+                        v = str(ch.cget(opt)).strip()
+                        if v.replace(".", "", 1).isdigit() and float(v) > 0:
+                            base[opt] = float(v)
+                    except Exception:
+                        pass
+                ch._base_px = base
+            for opt, v in ch._base_px.items():
+                try:
+                    ch.configure(**{opt: px(v)})
+                except Exception:
+                    pass
 
     def _refresh_active_highlights(self):
             c = THEMES.get(self.cfg.get("THEME", "dark"), THEMES["dark"])
@@ -110,9 +138,13 @@ class SondaApp(tk.Tk):
             for b in getattr(self, "nav_btns", {}).values(): b.configure(state=st)
             self.drive_menu.configure(state=st)
             if hasattr(self, "ed_menu"): self.ed_menu.configure(state=st)
-            for btn in (self.btn_dl, self.btn_fl, self.btn_upd, self.btn_refresh): btn.set_enabled(not flag)
-            if not flag and hasattr(self.pages.get("flash"), "_update_drive_alert"):
-                self.pages["flash"]._update_drive_alert()
+            for btn in (self.btn_dl, self.btn_fl, self.btn_upd, self.btn_refresh, getattr(self, "btn_clear_cache", None), getattr(self, "btn_open_cache", None)):
+                if btn is not None: btn.set_enabled(not flag)
+            if not flag:
+                if hasattr(self.pages.get("flash"), "_update_drive_alert"):
+                    self.pages["flash"]._update_drive_alert()
+                if hasattr(self.pages.get("flash"), "_update_cache_bar"):
+                    self.pages["flash"]._update_cache_bar()
 
     def show_page(self, key):
             if getattr(self, "busy", False): return
@@ -160,13 +192,14 @@ class SondaApp(tk.Tk):
                 self.ext_drive_menu["menu"].config(bg=c["card"], fg=c["fg"], activebackground=c["sel"], activeforeground=c["fg"])
             self.sidebar.configure(bg=c["side"]); paint(self.sidebar, c["side"])
             self.content.configure(bg=c["bg"]); paint(self.content, c["bg"])
-            self.confirm_box.configure(bg="#450a0a", highlightthickness=3, highlightbackground="#ef4444")
-            self.lbl_conf.configure(bg="#450a0a", fg="#ffffff")
-            for sub in self.confirm_box.winfo_children():
-                if sub.winfo_class() == "Frame":
-                    sub.configure(bg="#450a0a")
-                    for w in sub.winfo_children():
-                        if w.winfo_class() == "Label": w.configure(bg="#450a0a", fg="#fde047")
+            if hasattr(self, "confirm_box"):
+                self.confirm_box.configure(bg="#450a0a", highlightthickness=3, highlightbackground="#ef4444")
+                self.lbl_conf.configure(bg="#450a0a", fg="#ffffff")
+                for sub in self.confirm_box.winfo_children():
+                    if sub.winfo_class() == "Frame":
+                        sub.configure(bg="#450a0a")
+                        for w in sub.winfo_children():
+                            if w.winfo_class() == "Label": w.configure(bg="#450a0a", fg="#fde047")
             self.lbl_def_link.configure(bg=c["card"], fg="#38bdf8" if th=="dark" else "#0284c7"); self.mode_box.configure(bg=c["card"], highlightbackground=c["border"])
             if hasattr(self, "ext_repo_lbl"): self.ext_repo_lbl.configure(bg=c["bg"], fg="#38bdf8" if th=="dark" else "#0284c7")
             if hasattr(self, "drv_warn_lbl"): self.drv_warn_lbl.configure(bg="#451a03" if th=="dark" else "#fef3c7", fg="#fbbf24" if th=="dark" else "#92400e")
@@ -200,6 +233,8 @@ class SondaApp(tk.Tk):
 
 
     def _sync_desktop_icon(self):
+        if os.name == 'nt':
+            return
         try:
             ic_dst = Path.home() / ".local/share/icons/hicolor/256x256/apps/nexus-sonda.png"
             if not ic_dst.exists() or ICON_FILE.stat().st_mtime > ic_dst.stat().st_mtime:
@@ -261,7 +296,7 @@ class SondaApp(tk.Tk):
         dlg = tk.Toplevel(self); dlg.title("Nexus Sonda — " + self.tr("GUI_BTN_HELP", "Help & Repo"))
         dlg.resizable(False, False); dlg.transient(self); dlg.configure(bg=c["bg"], padx=20, pady=16)
         tk.Label(dlg, text=f"🛰️  Nexus Sonda v{self.ver}", bg=c["bg"], fg=c["fg"], font=("Sans", 12, "bold")).pack(anchor="w", pady=(0, 8))
-        body = self.tr("GUI_HELP_BODY", "• 1. PSBBN Nexus / 2. Definitive: Download & prepare official builds.\n• 3. Local Image (Iris): Auto-detects Pure APA, empty Hybrid, or pre-populated exFAT images.\n• Safety: Blocks OS drives automatically and writes in bounded 8 MiB blocks.\n• Extras: Manage covers (PSBBN Nexus), clean .Trash-* folders, and unmount safely.").replace("\\n", "\n")
+        body = self.tr("GUI_HELP_BODY", "• 1. PSBBN Nexus / 2. Definitive: Download & prepare official builds.\n• 3. Local Image (Iris): Auto-detects Pure APA, empty Hybrid, or pre-populated exFAT images.\n• Safety: Blocks OS drives automatically and writes in bounded 8 MiB blocks.\n• Extras: Clean hidden .Trash-* folders (Fix Games Unavailable) on your nexus drive.").replace("\\n", "\n")
         tk.Label(dlg, text=body, bg=c["card"], fg=c["fg"], font=("Sans", 10), justify="left", anchor="w", wraplength=480, padx=12, pady=10).pack(fill="x", pady=(0, 10))
         if repo_url:
             r_row = tk.Frame(dlg, bg=c["bg"]); r_row.pack(fill="x", pady=(0, 12))
@@ -286,17 +321,32 @@ class SondaApp(tk.Tk):
         return (nums, 0, (pre.lower(), pre_nums))
 
     def _check_self_update(self, manual=False):
-        import json, subprocess, threading
+        import json, threading
         repo_url = json.loads((ROOT_DIR / "share/urls.json").read_text(encoding="utf-8")).get("sonda", "").rstrip("/")
         if not repo_url:
             return
         def worker():
             try:
-                out = subprocess.check_output(["git", "ls-remote", "--tags", "--refs", repo_url], stderr=subprocess.DEVNULL, text=True, timeout=6)
-                tags = [ln.split("refs/tags/", 1)[1].strip() for ln in out.splitlines() if "refs/tags/" in ln]
-                best = max(tags, key=self._ver_key, default="")
+                import ssl, urllib.request
+                _ctx = _tls_context()
+                slug = repo_url.split("github.com/", 1)[-1].strip("/")
+                rels = []
+                for ep in ("releases", "tags"):
+                    try:
+                        req = urllib.request.Request(f"https://{"api."}github.com/{"repos"}/{slug}/{ep}", headers={"User-Agent": "Nexus-Sonda", "Accept": "application/vnd.github+json"})
+                        with urllib.request.urlopen(req, timeout=8, context=_ctx) as r_api:
+                            data = json.loads(r_api.read().decode("utf-8", errors="ignore"))
+                        if isinstance(data, list) and data:
+                            rels = [{"tag_name": d.get("tag_name") or d.get("name"), **d} for d in data if isinstance(d, dict)]
+                            break
+                    except Exception:
+                        pass
+                valid_rels = [r for r in rels if r.get("tag_name")]
+                best_rel = max(valid_rels, key=lambda r: self._ver_key(str(r.get("tag_name", ""))), default=None)
+                best = str(best_rel.get("tag_name", "")).strip() if best_rel else ""
                 if best and self._ver_key(best) > self._ver_key(self.ver):
                     self._remote_tag = best
+                    self._remote_rel = best_rel
                     lbl = "⬆  " + self.tr("GUI_UPD_AVAIL", "Update available: {tag}").format(tag=best)
                     self.after(0, lambda: (self.btn_self_upd.configure(text=lbl), self.btn_self_upd.pack(side="bottom", fill="x", padx=8, pady=(2, 4))))
                 elif manual:
@@ -308,41 +358,57 @@ class SondaApp(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _download_self_update(self):
-        import hashlib, json, threading, urllib.request, webbrowser
+        import hashlib, json, ssl, threading, urllib.request, webbrowser
+        _ctx = _tls_context()
         tag = getattr(self, "_remote_tag", None)
+        rel = getattr(self, "_remote_rel", None) or {}
         if not tag or self.busy:
             return
         repo_url = json.loads((ROOT_DIR / "share/urls.json").read_text(encoding="utf-8")).get("sonda", "").rstrip("/")
-        html_url = f"{repo_url}/releases/tag/{tag}"
+        html_url = rel.get("html_url") or f"{repo_url}/releases/tag/{tag}"
         appimg = os.environ.get("APPIMAGE", "")
-        want = "Portable" if ("Portable" in os.path.basename(appimg) or config.IS_PORTABLE) else "System"
-        asset_name = f"Nexus-Sonda-{tag}-{want}-x86_64.AppImage"
-        dl_url, sha_url = f"{repo_url}/releases/download/{tag}/{asset_name}", f"{repo_url}/releases/download/{tag}/SHA256SUMS.txt"
+        assets = rel.get("assets") or []
+        if os.name == "nt":
+            win_asset = next((a["name"] for a in assets if str(a.get("name", "")).lower().endswith((".exe", ".zip"))), "")
+            asset_name = win_asset or "nexus-sonda.exe"
+        else:
+            lin_asset = next((a["name"] for a in assets if str(a.get("name", "")).endswith(".AppImage")), "")
+            asset_name = lin_asset or f"Nexus-Sonda-{tag}-System-x86_64.AppImage"
+        dl_url = f"{repo_url}/releases/download/{tag}/{asset_name}"
         dl_dir = Path.home() / "Downloads"
         dest_dir = dl_dir if dl_dir.is_dir() else (Path(appimg).resolve().parent if (appimg and Path(appimg).is_file()) else Path.home())
         out_path = dest_dir / asset_name
         if not messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_DL_ASK", "Download {asset} to {dest}?").format(tag=tag, asset=asset_name, dest=dest_dir)):
             return
-        self.btn_self_upd.configure(state="disabled", text="⏳  Downloading...")
+        self.btn_self_upd.configure(state="disabled", text=self.tr("GUI_UPD_DLING", "⏳  Downloading..."))
         def dl_worker():
             try:
-                with urllib.request.urlopen(urllib.request.Request(sha_url, headers={"User-Agent": "Nexus-Sonda"}), timeout=15) as r_sha:
-                    sha_txt = r_sha.read().decode("utf-8", errors="ignore")
-                exp_sha = next((p[0].lower() for ln in sha_txt.splitlines() if len(p := ln.strip().split()) >= 2 and os.path.basename(p[-1].lstrip("*")) == asset_name), "")
+                exp_sha = ""
+                for s_name in ("SHA256SUMS.txt", f"{asset_name}.sha256"):
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(f"{repo_url}/releases/download/{tag}/{s_name}", headers={"User-Agent": "Nexus-Sonda"}), timeout=10, context=_ctx) as r_sha:
+                            sha_txt = r_sha.read().decode("utf-8", errors="ignore")
+                        exp_sha = next((p[0].lower() for ln in sha_txt.splitlines() if len(p := ln.strip().split()) >= 1 and (len(p) == 1 or os.path.basename(p[-1].lstrip("*")) == asset_name)), "")
+                        if exp_sha:
+                            break
+                    except Exception:
+                        pass
                 if not exp_sha:
-                    raise RuntimeError("Missing asset in SHA256SUMS.txt")
+                    raise RuntimeError("Missing asset SHA-256")
                 h = hashlib.sha256()
-                with urllib.request.urlopen(urllib.request.Request(dl_url, headers={"User-Agent": "Nexus-Sonda"}), timeout=30) as resp, open(out_path, "wb") as f:
+                with urllib.request.urlopen(urllib.request.Request(dl_url, headers={"User-Agent": "Nexus-Sonda"}), timeout=30, context=_ctx) as resp, open(out_path, "wb") as f:
                     for chunk in iter(lambda: resp.read(65536), b""):
                         f.write(chunk); h.update(chunk)
                 got_sha = h.hexdigest().lower()
                 if got_sha != exp_sha:
                     out_path.unlink(missing_ok=True)
-                    self.after(0, lambda: (self.btn_self_upd.configure(state="normal", text="❌  SHA-256 ERROR"), messagebox.showerror("Nexus Sonda", self.tr("GUI_UPD_SHA_BAD", "SHA-256 mismatch!").format(exp=exp_sha, got=got_sha))))
+                    self.after(0, lambda: (self.btn_self_upd.configure(state="normal", text=self.tr("GUI_UPD_SHA_ERR_BTN", "❌  SHA-256 ERROR")), messagebox.showerror("Nexus Sonda", self.tr("GUI_UPD_SHA_BAD", "SHA-256 mismatch!").format(exp=exp_sha, got=got_sha))))
                     return
                 def ask_perm():
-                    self.btn_self_upd.configure(state="normal", text="✔  SHA-256 OK")
-                    if messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_SHA_OK", "SHA-256 verified:\n{sha}\n\nGrant chmod +x?").format(sha=got_sha, path=out_path)):
+                    self.btn_self_upd.configure(state="normal", text=self.tr("GUI_UPD_SHA_OK_BTN", "✔  SHA-256 OK"))
+                    if os.name == "nt":
+                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_WIN_OK", "✅ SHA-256 verified:\n{sha}\n\nDownloaded to:\n{path}").format(sha=got_sha, path=out_path))
+                    elif messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_SHA_OK", "SHA-256 verified:\n{sha}\n\nGrant chmod +x?").format(sha=got_sha, path=out_path)):
                         os.chmod(out_path, 0o755)
                         messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_EXEC_OK", "Executable permissions granted:\n{path}").format(path=out_path))
                 self.after(0, ask_perm)

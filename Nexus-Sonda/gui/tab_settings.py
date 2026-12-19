@@ -40,17 +40,6 @@ class SettingsTab(tk.Frame):
             b = PillButton(srow, sname, lambda s=sc: self.set_scale(s), height=32, radius=12, pad_x=12, font=("Sans", 9, "bold"))
             b.pack(side="left", padx=4); self.scale_btns[sc] = b
 
-        self.card_port = RoundedCard(self, padx=16, pady=14)
-        self.card_port.pack(fill="x", pady=6)
-        prow = tk.Frame(self.card_port.inner); prow.pack(fill="x")
-        on_t = tr("GUI_BTN_PORT_ON", "Folder sonda-portable-data/ enabled").lstrip("✅✔ ").strip()
-        off_t = tr("GUI_BTN_PORT_OFF", "📁 Enable sonda-portable-data/ folder")
-        self.btn_port = PillButton(prow, on_t if config.IS_PORTABLE else off_t, self.toggle_portable, height=34, radius=12, pad_x=14, font=("Sans", 9, "bold"))
-        self.btn_port.pack(side="left")
-        self.lbl_port_chk = tk.Label(prow, text="✔", font=("Sans", 13, "bold"), fg="#22c55e")
-        if config.IS_PORTABLE:
-            self.lbl_port_chk.pack(side="left", padx=(10, 0))
-
         self.card_upd = RoundedCard(self, padx=16, pady=14)
         self.card_upd.pack(fill="x", pady=6)
         urow = tk.Frame(self.card_upd.inner); urow.pack(fill="x")
@@ -72,6 +61,7 @@ class SettingsTab(tk.Frame):
         self.app.ui_scale = sc; self.app.cfg["UI_SCALE"] = sc; save_cfg(self.app.cfg)
         self.app._apply_window_geometry(); self.app._scale_fonts(self.app); self.refresh_styles()
 
+
     def toggle_auto_upd(self):
         enabled = self.var_auto_upd.get()
         self.app.cfg["AUTO_UPDATE_CHECK"] = "true" if enabled else "false"
@@ -85,34 +75,17 @@ class SettingsTab(tk.Frame):
                 ).replace("\\n", "\n")
             )
 
-    def toggle_portable(self):
-        tr = self.app.tr
-        on_t = tr("GUI_BTN_PORT_ON", "Folder sonda-portable-data/ enabled").lstrip("✅✔ ").strip()
-        off_t = tr("GUI_BTN_PORT_OFF", "📁 Enable sonda-portable-data/ folder")
-        config.set_portable_mode(not config.IS_PORTABLE)
-        ext_tip = getattr(self.app.pages.get("extras"), "ext_port_tip", None)
-        if config.IS_PORTABLE:
-            self.btn_port.set_text(on_t); self.lbl_port_chk.pack(side="left", padx=(10, 0))
-            if ext_tip: ext_tip.pack_forget()
-        else:
-            self.btn_port.set_text(off_t); self.lbl_port_chk.pack_forget()
-            if ext_tip and not ext_tip.winfo_ismapped(): ext_tip.pack(fill="x", pady=(10, 4))
-        save_cfg(self.app.cfg)
-        fl = self.app.pages.get("flash")
-        if fl and getattr(fl, "selected_card", None): fl.select_card(fl.selected_card)
-
-
     def refresh_styles(self):
         c = THEMES.get(self.app.cfg.get("THEME", "dark"), THEMES["dark"])
         self.configure(bg=c["bg"])
-        for card in (self.card_ui, self.card_port, getattr(self, "card_upd", None), getattr(self, "card_dev", None)):
+        for card in (self.card_ui, getattr(self, "card_upd", None), getattr(self, "card_dev", None)):
             if card:
                 card.set_style(c["bg"], c["card"], c["border"])
                 for ch in card.inner.winfo_children():
                     if ch.winfo_class() == "Frame":
                         ch.configure(bg=c["card"])
                         for sub in ch.winfo_children():
-                            if sub.winfo_class() == "Label" and sub is not self.lbl_port_chk:
+                            if sub.winfo_class() == "Label" and True:
                                 sub.configure(bg=c["card"], fg=c["fg"])
                             elif isinstance(sub, PillButton):
                                 sub.configure(bg=c["card"]); sub.cv.configure(bg=c["card"])
@@ -125,7 +98,5 @@ class SettingsTab(tk.Frame):
         for k, b in self.scale_btns.items():
             act = (k == self.app.ui_scale)
             b.set_colors(c["btn"] if act else c["bg"], "#ffffff" if act else c["fg"], c["btn_hover"])
-        self.btn_port.set_colors(c["btn"] if config.IS_PORTABLE else c["bg"], "#ffffff" if config.IS_PORTABLE else c["fg"], c["btn_hover"])
-        self.lbl_port_chk.configure(bg=c["card"], fg="#22c55e")
         if hasattr(self, "chk_auto_upd"): self.chk_auto_upd.configure(bg=c["card"], fg=c["fg"], selectcolor=c["bg"], activebackground=c["card"], activeforeground=c["fg"])
 

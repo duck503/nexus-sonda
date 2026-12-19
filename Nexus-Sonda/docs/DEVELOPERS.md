@@ -1,198 +1,214 @@
-# Nexus Sonda — Developer & Integrator Guide (Contract v1)
+# Nexus Sonda — Developer & Integrator Guide (Contract v2)
 
-**Nexus Sonda** provides a modular, non-interactive Linux backend (`bin/nexus-sonda`, `lib/goldendisk.sh`, `lib/dtr.py`, `lib/iris.py`, `lib/osdetect.sh`) designed to be embedded or invoked by third-party frontends, installers without reimplementing low-level MBR/APA partition logic, bounded I/O, or OS drive safety checks.
+Nexus Sonda ships a cross-platform (Linux & Windows 11), non-interactive backend that third-party frontends, launchers and
+installers can invoke **without re-implementing** MBR/APA logic, exFAT formatting, sector-aligned I/O or OS-drive safety checks.
 
-All machine-readable outputs conform to **Contract v1 (`"schema_version": 1`)**.
-
----
-
-## 1. Architecture & Module Responsibilities
-
-| Module                                 | Role                                                                                                                                             | Interface                                    |
-|:-------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------ |:-------------------------------------------- |
-| **`bin/nexus-sonda`** (`lib/sonda.sh`) | Unified CLI entrypoint routing read-only diagnostics and write operations                                                                        | CLI (`--json`, `--plain`, `--human`)         |
-| **`lib/goldendisk.sh`**                | Orchestrates pre-flight safety, partitioning (`sfdisk`), `exFAT` formatting, profile hooks, and APA checksum finalization                        | CLI (`--json`, `--plain`, `--human`)         |
-| **`lib/dtr.py`**                       | *Voyager Digital Tape Recorder*: bounded `8 MiB` streaming writer, single-pass SHA-256, `strict`/`fast` verification, and MBR geometry validator | Python API & CLI (`write`, `verify`, `geom`) |
-| **`lib/iris.py`**                      | Streaming MBR/APA/exFAT inspector and Sector 0 APA checksum repair engine                                                                        | Python API (`__all__`) & CLI                 |
-| **`lib/osdetect.sh`**                  | Multi-layer OS protection blocking active Linux/Windows/EFI/swap drives                                                                          | CLI (`--json`, `--plain`)                    |
+* Machine-readable output follows **Contract v2** (`"schema_version": 2`).
+* `lib/dtr.py` keeps its **v1** output for backward compatibility.
+* The contract is additive: new fields may appear; existing fields, exit codes and progress line prefixes do not change within a major contract version.
+* Windows support is **experimental**; the contract is identical on both platforms. See [WINDOWS.md](WINDOWS.md).
 
 ---
 
-## 2. Progressive CLI Integration Workflow
-
-Third-party frontends should follow a 3-stage pipeline:
-
-### Stage 1 — Target Safety & Image Inspection (Read-Only)
-
-```bash
-# 1. Verify target drive does not host an active OS (exit 0 = free, exit 6 = blocked)
-./lib/osdetect.sh --json /dev/sdX
-
-# 2. Inspect source image or drive layout (Hybrid APA+exFAT vs Pure APA Native)
-python3 ./lib/iris.py --inspect --json sample.img.xz
-```
-
-### Stage 2 — Pre-Flight Simulation (`--dry-run`)
-
-Validates target block device, logical sector size (`512` bytes), capacity, profile compatibility, and partition geometry without unmounting or writing any sectors:
-
-```bash
-sudo ./bin/nexus-sonda --flash --img sample.img --dev /dev/sdX --verify fast --dry-run --json
-```
-
-### Stage 3 — Execution (`--confirm --json`)
-
-```bash
-# Clean flash with fast verification (~2s head + mid + tail check)
-sudo ./bin/nexus-sonda --flash --img sample.img --dev /dev/sdX --verify fast --confirm --json
-
-# Clean flash with strict bit-for-bit full SHA-256 verification
-sudo ./bin/nexus-sonda --flash --img sample.img --dev /dev/sdX --verify strict --confirm --json
-
-# Non-destructive system update (preserves Partition 3 exFAT user data)
-sudo ./bin/nexus-sonda --update --img sample.img --dev /dev/sdX --verify fast --confirm --json
-```
-
----
-
-## 3. JSON v1 Schema & Real-Time Progress Stream
-
-When `--json` is passed, **progress events** are emitted line-by-line on `stderr` so frontends can drive progress bars smoothly, while the **final JSON v1 object** is printed on `stdout`:
-
-### `stderr` Progress Protocol
+## 1. Architecture
 
 ```text
-STEP:EXTRACT_IMG
-PROGRESS:15% | 1200/8000 MB
-PROGRESS:100% | 8000/8000 MB
-VERIFYING_HASH
-STEP:EXPAND_FORMAT
-STEP:FOLDERS_APA
+bin/nexus-sonda(.py)  ─►  lib/goldendisk.py  ─►  lib/iris.py      (read-only inspection, APA checksum)
+        │                        │            └►  lib/ssr/        (raw I/O, MBR, exFAT, platform safety)
+        │                        └────────────►  lib/dtr.py       (bounded streaming write + SHA-256 verify)
+        └─► gui/ (Tkinter)  — a client of the same CLI/API, no private backend
 ```
 
-### `stdout` Success Response (`schema_version: 1`)
+| Module | Role | Interface |
+| :--- | :--- | :--- |
+| `bin/nexus-sonda.py` | Unified entry point; routes discovery, diagnostics and write actions; elevates (sudo / UAC) | CLI |
+| `lib/goldendisk.py` | Pre-flight safety, Partition 3 expansion, exFAT format, profile layouts, APA finalization | CLI |
+| `lib/iris.py` | Read-only MBR/APA/exFAT inspector; APA checksum validation and repair | Python API + CLI |
+| `lib/dtr.py` | Bounded `8 MiB` streaming writer/verifier (`write`, `verify`, `geom`) | Python API + CLI (v1) |
+| `lib/ssr/rawdev.py` | Sector-aligned raw device: `PosixRawDevice`, `Win32RawDevice` | Python API |
+| `lib/ssr/platform_posix.py`, `platform_win.py` | OS-drive protection, bus-safety checks, volume lock/dismount, I/O priority | Python API |
+| `lib/ssr/mbr.py`, `exfat.py`, `disks.py` | MBR editing, exFAT formatter, drive enumeration | Python API |
 
-```json
-{
-  "schema_version": 1,
-  "status": "ok",
-  "action": "flash-clean",
-  "profile": "nexus",
-  "device": "/dev/sdX",
-  "part3": "/dev/sdX3",
-  "checksum": "0x...",
-  "verify_mode": "fast",
-  "image_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "disk_sha256": "fast_verified"
-}
-```
-
-*(In `--verify strict` mode, `disk_sha256` contains the full 64-character SHA-256 hex digest of the written bytes).*
-
-### `stdout` Error Response (`schema_version: 1`)
-
-```json
-{
-  "schema_version": 1,
-  "status": "error",
-  "code": 6,
-  "error_code": "os_detected:/dev/sda",
-  "message": "Operation blocked: target drive contains an active operating system."
-}
-```
-
-### Standardized Exit Codes
-
-| Code    | Category              | Typical Causes                                                                            |
-|:-------:|:--------------------- |:----------------------------------------------------------------------------------------- |
-| **`0`** | Success               | Operation or `--dry-run` completed cleanly                                                |
-| **`2`** | CLI / Confirmation    | Invalid flag, unsupported `--verify` mode, or missing `--confirm`                         |
-| **`3`** | Validation / Geometry | Image not found, non-APA header, invalid/multi-file archive (`no_img_in_archive`, `multiple_files_in_archive`), profile mismatch, target too small, or geometry mismatch |
-| **`4`** | I/O / Verification    | Write error or SHA-256 mismatch (`strict` or `fast`)                                      |
-| **`5`** | Partition / Format    | `sfdisk` expansion failure, `mkfs.exfat` failure, or Partition 3 mount error              |
-| **`6`** | Safety Block          | Active OS drive (`osdetect.sh`), read-only media (`RO=1`), or busy mounted volume         |
+All of `lib/ssr/` is MIT-licensed and importable on its own.
 
 ---
 
-## 4. Python Module API (`lib/iris.py` & `lib/dtr.py`)
+## 2. Integration workflow
 
-Both modules are pure Python 3 standard-library components (`sys.path.insert(0, "lib")`):
+Third-party frontends (Python, Node/Electron, C#, C++, shell) should follow three stages. **Never skip stage 2.**
 
-```python
-import iris
-import dtr
-
-# 1. Inspect an image (.img, .xz, .zip, .7z, .gz) or block device
-report = iris.inspect_target("sample.img.xz")
-assert report["schema_version"] == 1
-print(report["architecture"], report["profile"], report["checksum_status"])
-
-# 2. Bounded 8 MiB streaming write + single-pass SHA-256
-write_info = dtr.write_stream("sample.img", "/dev/sdX", report_progress=True)
-
-# 3. Fast or strict post-write verification
-verify_info = dtr.verify_written(
-    "sample.img",
-    "/dev/sdX",
-    total_bytes=write_info["written_bytes"],
-    mode="fast",
-    precomputed_img_sha=write_info["image_sha256"],
-)
-assert verify_info["ok"] is True
+```text
+  1. DISCOVER   --list-disks, --detect / --inspect        read-only
+  2. SIMULATE   same command + --dry-run                   zero writes
+  3. EXECUTE    same command + --confirm  (+ --json)       destructive
 ```
 
----
-
-### Partition 3 (`exFAT`) Data Detection (`part3_present`, `part3_has_data`, `part3_label`)
-
-For `HYBRID_APA_EXFAT` targets, `lib/iris.py` (`--detect`, `--inspect`, or `inspect_target()`) performs a read-only check (without mounting or requiring `sudo` on `.img` files) and exposes three fields in the JSON v1 response:
-
-```json
-{
-  "schema_version": 1,
-  "architecture": "HYBRID_APA_EXFAT",
-  "part3_present": true,
-  "part3_has_data": true,
-  "part3_label": "nexus"
-}
-```
-
-| `part3_present` | `part3_has_data` | Meaning | Recommended Pre-Flash Action |
-|:---:|:---:|:---|:---|
-| `false` | `false` | Trimmed image (APA system only) or `PURE_APA_NATIVE` | Proceed directly with `--flash-clean` |
-| `true` | `false` | Full hybrid image with an empty `exFAT` Partition 3 (or empty folders only) | Proceed directly with `--flash-clean` (standard folders are recreated automatically) |
-| `true` | `true` | Pre-populated hybrid image containing user files in Partition 3 | Warn the user before formatting to offer bounded backup/restore or explicit wipe confirmation |
-
----
-
-## 5. Adding Declarative Distribution Profiles (`share/profiles/`)
-
-New PSBBN distributions can be added declaratively without modifying core scripts by placing a JSON profile in `share/profiles/<id>.json`:
-
-```json
-{
-  "id": "custom-distro",
-  "title": "Custom PSBBN Distribution",
-  "repo": "owner/repository",
-  "editions": [
-    { "id": "Default", "label": "Default Release" }
-  ],
-  "data_partition": {
-    "label": "nexus",
-    "cluster_bytes": 32768,
-    "folders": ["DVD", "CD", "POPS", "VCD", "ART", "APPS", "CFG", "CHT", "THM", "VMC"]
-  }
-}
-```
-
-*(For `PURE_APA_NATIVE` layouts without an `exFAT` Partition 3, `goldendisk.sh` automatically preserves the native MBR partition table intact).*
-
----
-
-## 6. Automated Hardware-Free Test Suite
-
-Run the built-in test suite anytime to validate `dtr.py`, `iris.py`, and `goldendisk.sh` safety gates using temporary dummy images in `/tmp`:
+### Stage 1 — Discovery (read-only)
 
 ```bash
-python3 tests/test_engine.py
+nexus-sonda --list-disks --json
+nexus-sonda --detect --json sample.zip
 ```
+
+`--list-disks` hides OS drives; `--include-system` only *displays* them, they stay non-writable. On Windows every write action additionally probes the drive's bus and refuses unsafe ones (exit `6`; `unsafe_bus_type:<n>`, `unsafe_fixed_scsi_bus:1`, `bus_query_failed:<winerr>`).
+Each entry carries `path`, `size_bytes`, `size_human`, `model`, `transport`, `removable`, `is_system`.
+
+### Stage 2 — Pre-flight (`--dry-run`)
+
+Validates the device (whole disk, writable, `512`-byte logical sectors), OS protection, bus safety, capacity, profile and geometry.
+
+```bash
+nexus-sonda --flash-clean --img sample.zip --dev /dev/sdX --verify fast --dry-run --json
+```
+
+On success the object has `"dry_run": true` and the fields the real run would report (`action`, `profile`, `device`, `verify_mode`, `architecture`).
+
+### Stage 3 — Execution
+
+```bash
+nexus-sonda --flash-clean --img sample.img --dev /dev/sdX --verify strict --confirm --json
+nexus-sonda --update-sys  --img sample.img --dev /dev/sdX --verify fast   --confirm --json
+nexus-sonda --flash-clean --profile custom --tpl share/profiles/nexus.json --img sample.img --dev /dev/sdX --confirm --json
+```
+
+On Windows replace `/dev/sdX` with `\\.\PhysicalDriveN`; the executable elevates itself through UAC.
+
+---
+
+## 3. JSON v2 schema & progress stream
+
+With `--json`, **progress is line-oriented on `stderr`** and **exactly one JSON object is printed on `stdout`** at the end.
+
+### `stderr` protocol
+
+| Line | Meaning |
+| :--- | :--- |
+| `STEP:EXTRACT_IMG` | Decompressing the source image |
+| `PROGRESS:<pct>%\|<done>/<total> MB` | Write progress (integer percent) |
+| `VERIFYING_HASH` | Read-back verification started |
+| `STEP:EXPAND_FORMAT` | Expanding Partition 3 and formatting exFAT |
+| `STEP:FOLDERS_APA` | Creating folders and finalizing the APA header |
+| `STEP:VERIFY_DL`, `STEP:EXTRACT_DL` | Release download phases (`fetch_release.py`) |
+
+Parsers must **ignore unknown lines**. Do not parse human-mode text.
+
+### `stdout` — success (exit `0`)
+
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `schema_version` | int | `2` |
+| `status` | string | `"ok"` |
+| `action` | string | `flash-clean`, `update-sys`, `fix-checksum` |
+| `profile` | string | `nexus`, `definitive`, `custom` |
+| `device` | string | Target whole disk |
+| `layout` | string | `"pure_apa"` for pure-APA images (flash only) |
+| `part3` | string | Partition 3 node when applicable (on Windows: the physical drive) |
+| `checksum` | string | Finalized APA header checksum (hex) |
+| `verify_mode` | string | `fast` or `strict` |
+| `image_sha256` | string | SHA-256 of the source image stream |
+| `disk_sha256` | string | `"fast_verified"` or the full digest in `strict` mode |
+| `dry_run` | bool | Present and `true` for simulations |
+
+### `stdout` — error (exit ≠ 0)
+
+```json
+{"schema_version": 2, "status": "error", "code": 4,
+ "error_code": "dd_update_or_verify_failed:RuntimeError:verification_failed:off_43003904_of_67108864",
+ "message": "System region write or SHA-256 verification failed."}
+```
+
+* `code` — integer exit code. Branch on this first.
+* `error_code` — `<identifier>[:<detail>]`. The identifier is stable; the detail is diagnostic.
+* `message` — human-readable, **not** a stable API.
+
+### Exit codes
+
+| Code | Category | Typical causes |
+| :---: | :--- | :--- |
+| `0` | Success | Operation or `--dry-run` completed |
+| `1` | Not found | `iris.py`: target does not exist |
+| `2` | CLI / confirmation | Unknown flag, bad `--verify`, missing action, missing `--confirm` |
+| `3` | Validation / geometry | Image missing, non-APA header, multi-file archive, profile mismatch, target too small, geometry mismatch, image shorter than the system region |
+| `4` | I/O / verification | Write error, mismatch in `strict`/`fast`, truncated image, device lost during write |
+| `5` | Partition / format | Partition 3 expansion or exFAT formatting failure |
+| `6` | Safety block | Active OS drive, unsafe bus, read-only media, busy volume, missing privileges |
+
+### Diagnostic details you may see in `error_code` (exit `4`)
+
+| Detail | Meaning |
+| :--- | :--- |
+| `head_off_<n>` / `tail_off_<n>` | `fast` verification found a mismatch at byte offset `n` in the head/tail window |
+| `off_<n>_of_<total>` | `strict` verification: first mismatching byte offset |
+| `short_read_off_<n>` | Disk returned fewer bytes than requested during verification |
+| `image_truncated:wrote_<x>_of_<y>` | Source stream ended before the expected byte count |
+| `win32_write_failed:<w>/<n>:off=<o>:err=<winerr>` | Windows write failed at offset `o` with Win32 error `winerr` |
+| `win32_device_lost:off=<o>:err=<winerr>` | Device stopped responding after a transient error; the write was aborted |
+
+A device-lost/`1167` abort deliberately **does not** seal Sector 0, so a half-written disk is not mistaken for a bootable one.
+
+---
+
+## 4. Python API
+
+Add `lib/` to `sys.path`:
+
+```python
+import sys; sys.path.insert(0, "lib")
+import iris, ssr
+
+for d in ssr.list_physical_disks(include_system=False):
+    print(d["path"], d["size_human"], d["transport"])
+
+info = iris.inspect_target("sample.img.xz")           # read-only
+print(info["architecture"], info["profile"], info.get("part3_has_data"))
+```
+
+Raw device (sector-aligned, bounded `8 MiB` buffer):
+
+```python
+from ssr.rawdev import open_raw_device
+
+with open_raw_device("/dev/sdX", write=False) as dev:     # \\.\PhysicalDriveN on Windows
+    first = dev.read_at(0, 512)
+```
+
+Rules for callers that write through `rawdev` directly:
+* offsets and lengths are multiples of `512`; one call ≤ `8 MiB`;
+* on Windows, write calls are split into `64 KiB` transfers, flushed every `SONDA_FLUSH_MIB` MiB (default `8`);
+* only transient Win32 errors (`21`, `121`, `1110`, `1117`) are retried (delays `0.35 s`, `1 s`, `2.5 s`, re-seeking to the absolute offset); `1167`/`55` and unknown errors abort immediately;
+* Sector 0 is written **last**, at close, and only if no write failed.
+
+---
+
+## 5. Declarative distribution profiles
+
+Add a PSBBN distribution without touching core code: place `share/profiles/<id>.json` with `id`, `title`, `repo`, `editions`,
+and `data_partition` (`label`, `cluster_bytes`, `folders`). Optional post-flash hooks live in `share/profiles/hooks/` and are
+path-validated (`invalid_hook_path` is returned for anything outside it).
+
+---
+
+## 6. Testing without hardware
+
+```bash
+python3 -m pytest -q tests          # engine, i18n consistency, Win32 raw-I/O simulation
+```
+
+* `tests/test_engine.py` — `dtr.py`, `iris.py`, `goldendisk.py` safety gates on dummy images.
+* `tests/test_rawdev_win32_sim.py` — `Win32RawDevice` against an in-memory fake `kernel32` (fragmentation, flush cadence, retry policy, `1167` abort, Sector 0 behaviour). Runs on Linux.
+* `tests/test_i18n.py` — identical keys and placeholders in `en/es/pt`, every `tr()` key defined.
+* `tests/test.ps1` — **Windows only**: creates an expandable **VHD** with `diskpart` so write paths are exercised without any physical media.
+
+> Policy: development tests on Windows run on a `.vhd`, never on a physical card or disk. A passing simulation does **not** prove behaviour with a given USB bridge.
+
+---
+
+## 7. Compatibility policy
+
+| Surface | Stability |
+| :--- | :--- |
+| CLI flags, exit codes, JSON v2 fields, `STEP:`/`PROGRESS:` prefixes | Stable within Contract v2 |
+| `error_code` identifiers (before the first `:`) | Stable; new ones may be added |
+| `error_code` details, `message`, human-mode output | Not stable |
+| `lib/ssr` Python API | Semver-minor additive; internal helpers start with `_` |
+| Windows write path | **Experimental** until promoted (see CHANGELOG) |

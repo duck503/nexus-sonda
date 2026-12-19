@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+# [EASTER EGG - goldendisk.py] "If I have learned anything today, it is because I have stood on the shoulders of Giants." — Nexus Sonda SSR Engine
+import hashlib
+import json
+import lzma
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = SCRIPT_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from ssr import (
+    IS_WINDOWS,
+    expand_mbr_partition3,
+    format_exfat_partition,
+    is_os_protected_disk,
+    lower_io_priority,
+    open_raw_device,
+    read_mbr_partition3,
+    restore_mbr_partition3,
+)
+from ssr.rawdev import CHUNK_BYTES
+IRIS_BIN = SCRIPT_DIR / "iris.py"
+def _iris_cmd(extra: list[str]) -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--internal-run", "iris", *extra]
+    return [sys.executable, str(IRIS_BIN), *extra]
+PROFILES_DIR = ROOT_DIR / "share" / "profiles"
+HUMAN_ERRORS = {
+    "unknown_arg": "Unknown argument: {v}.",
+    "missing_action": "No action specified (--flash-clean, --update-sys, or --fix-checksum).",
+    "invalid_verify_mode": "Invalid verification mode: {v} (use strict or fast).",
+    "confirmation_required_use_--confirm": "Safety confirmation required: add --confirm to execute.",
+    "device_not_found": "Target block device not found: {v}.",
+    "not_a_whole_disk": "Target must be a whole disk, not a partition ({v}).",
+    "device_read_only": "Target device is write-protected / read-only ({v}).",
+    "image_not_found": "Source image file not found: {v}.",
+    "iris_detect_failed": "Iris failed to inspect the source image.",
+    "image_shorter_than_system_region": "Source image is smaller than the system region to update ({v}).",
+    "unknown_or_non_apa_image": "Image does not contain a valid PlayStation 2 APA structure.",
+    "profile_mismatch": "Image profile does not match selected profile ({v}).",
+    "cannot_read_target_size": "Unable to determine capacity of target drive {v}.",
+    "target_too_small": "Target drive is smaller than the source image ({v}).",
+    "unsupported_sector_size": "Unsupported logical sector size ({v} bytes; 512 bytes required).",
+    "umount_busy": "Cannot unmount busy volume on target drive ({v}). Close open files and retry.",
+    "update_requires_hybrid_apa_exfat": "Non-destructive update requires a Hybrid APA+exFAT layout (found: {v}).",
+    "part3_missing": "Partition 3 not found on target drive ({v}). Run a clean flash first.",
+    "part3_not_exfat": "Partition 3 is not formatted as exFAT (found: {v}).",
+    "geom_mismatch": "Partition geometry differs from the source image. Run a clean flash instead.",
+    "dd_update_or_verify_failed": "System region write or SHA-256 verification failed.",
+    "sfdisk_p3_failed": "Failed to restore Partition 3 entry in MBR.",
+    "dd_write_failed": "Raw disk write failed or was interrupted.",
+    "verification_failed": "SHA-256 verification failed after writing.",
+    "sfdisk_expand_failed": "Failed to expand Partition 3 to full disk capacity.",
+    "mkfs_exfat_failed": "Failed to format Partition 3 as exFAT.",
+    "invalid_hook_path": "Blocked unsafe post-flash hook path: {v}.",
+}
+def emit_json_ok(**kwargs) -> None:
+    d = {"schema_version": 2, "status": "ok"}
+    d.update(kwargs)
+    print(json.dumps(d), flush=True)
+def emit_err(code: int, raw: str, out_mode: str = "human") -> None:
+    k, _, v = raw.partition(":")
+    tmpl = HUMAN_ERRORS.get(k)
+    human = tmpl.format(v=v.replace("_", " ")) if tmpl else raw
+    if out_mode == "json":
+        print(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "status": "error",
+                    "code": int(code),
+                    "error_code": raw,
+                    "message": human,
+                }
+            ),
+            flush=True,
+        )
+    else:
+        sys.stderr.write(f"[ERROR {code}] {human}\n")
+        sys.stderr.flush()
+    sys.exit(int(code))
+def _unmount_linux_partitions(dev: str, out_mode: str) -> None:
+    if IS_WINDOWS:
+        return
+    try:
+        raw = subprocess.check_output(["lsblk", "-ln", "-o", "PATH,MOUNTPOINT", dev], text=True)
+    except Exception:
+        return
+    for line in raw.splitlines()[1:]:
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[1].strip():
+            mp = parts[0].strip()
+            r = subprocess.run(["umount", mp], capture_output=True)
+            if r.returncode != 0:
+                emit_err(6, f"umount_busy:{mp}:{parts[1].strip()}", out_mode)
+    subprocess.run(["udevadm", "settle"], stderr=subprocess.DEVNULL)
+def _refresh_linux_kernel_table(dev: str) -> None:
+    if IS_WINDOWS:
+        return
+    if shutil.which("partprobe"):
+        subprocess.run(["partprobe", dev], stderr=subprocess.DEVNULL)
+    if shutil.which("udevadm"):
+        subprocess.run(["udevadm", "settle"], stderr=subprocess.DEVNULL)
+def _validate_target(dev: str, out_mode: str) -> str:
+    if not dev:
+        emit_err(3, "device_not_found:none", out_mode)
+    if IS_WINDOWS:
+        if not dev.lower().startswith(r"\\.\physicaldrive"):
+            emit_err(3, f"not_a_whole_disk:{dev}", out_mode)
+        prot, reason = is_os_protected_disk(dev)
+        if prot:
+            emit_err(6, reason or f"os_protected:{dev}", out_mode)
+        from ssr.platform_win import is_safe_win32_bus
+        safe_bus, bus_reason = is_safe_win32_bus(dev)
+        if not safe_bus:
+            emit_err(6, bus_reason or f"unsafe_bus:{dev}", out_mode)
+        return dev
+    if not os.path.exists(dev):
+        emit_err(3, f"device_not_found:{dev}", out_mode)
+    real_dev = os.path.realpath(dev)
+    try:
+        info = subprocess.check_output(["lsblk", "-dn", "-o", "TYPE,RO", real_dev], text=True).strip()
+        parts = info.split()
+        dtype = parts[0] if parts else ""
+        dro = parts[1] if len(parts) > 1 else "0"
+    except Exception:
+        dtype, dro = "", "0"
+    if dtype not in ("disk", "loop"):
+        emit_err(3, f"not_a_whole_disk:{real_dev}:{dtype or 'unknown'}", out_mode)
+    if dro != "0":
+        emit_err(6, f"device_read_only:{real_dev}", out_mode)
+    prot, reason = is_os_protected_disk(real_dev)
+    if prot:
+        emit_err(6, reason or f"os_protected:{real_dev}", out_mode)
+    return real_dev
+from dtr import ImgStreamReader as _ImgStreamReader, extract_compressed_image as _dtr_extract, inspect_single_zip_member as _dtr_zip, stream_write_and_hash as _stream_write_and_hash, verify_disk_raw as _dtr_verify
+from ssr.exfat import load_exfat_template as _load_template, read_existing_part3_tree as _read_existing_part3_tree
+def _inspect_single_zip_member(src_path: str, out_mode: str):
+    try:
+        return _dtr_zip(src_path)
+    except RuntimeError as e:
+        emit_err(3, str(e), out_mode)
+def _extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str) -> str:
+    try:
+        return _dtr_extract(src_path, tmp_dir, out_mode)
+    except RuntimeError as e:
+        emit_err(3, str(e), out_mode)
+def _has_residual_apa_signatures(raw_dev) -> bool:
+    sz = raw_dev.size_bytes
+    if sz < 512:
+        return False
+    if raw_dev.read_at(0, 512)[4:8] == b"APA\x00":
+        return True
+    step = 128 * 1024 * 1024
+    for off in range(step, min(sz - 512, 4 * 1024**3), step):
+        if raw_dev.read_at(off, 512)[4:8] == b"APA\x00":
+            return True
+    return False
+def _purge_residual_apa_signatures(raw_dev) -> None:
+    if not _has_residual_apa_signatures(raw_dev):
+        return
+    sz = raw_dev.size_bytes
+    zero_1m = b"\x00" * (1024 * 1024)
+    for m in range(min(16, sz // (1024 * 1024))):
+        raw_dev.seek(m * 1024 * 1024)
+        raw_dev.write_aligned(zero_1m)
+    zero_64k = b"\x00" * 65536
+    step = 128 * 1024 * 1024
+    for off in range(step, min(sz - 65536, 4 * 1024**3), step):
+        raw_dev.seek(off)
+        raw_dev.write_aligned(zero_64k)
+    raw_dev.flush()
+def _verify_disk(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha: str, out_mode: str) -> str:
+    try:
+        return _dtr_verify(img_path, raw_dev, total_bytes, mode, img_sha, out_mode)
+    except RuntimeError as e:
+        sys.stderr.write(f"[VERIFY-ERR] {e}\n"); sys.stderr.flush()
+        emit_err(4, str(e) or "verification_failed", out_mode)
+def _fix_apa_checksum(dev: str, eff_prof: str, out_mode: str) -> str:
+    cmd = _iris_cmd(["--fix-checksum", "--plain", dev])
+    if eff_prof in ("nexus", "definitive"):
+        cmd[3:3] = ["--profile", eff_prof]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            if line.startswith("CHECKSUM="):
+                return line.split("=", 1)[1].strip()
+    det = subprocess.run(_iris_cmd(["--detect", "--plain", dev]), capture_output=True, text=True)
+    for line in det.stdout.splitlines():
+        if line.startswith("STORED="):
+            return line.split("=", 1)[1].strip()
+    return "0x00000000"
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+def main() -> None:
+    lower_io_priority()
+    action = ""
+    img = ""
+    dev = ""
+    profile = "auto"
+    tpl_file = ""
+    confirm = False
+    out_mode = "human"
+    verify_mode = "strict"
+    dry_run = False
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--flash-clean", "--flash", "--flash-nexus", "--flash-custom"):
+            action = "flash-clean"
+            i += 1
+        elif a in ("--update-sys", "--update", "--update-nexus", "--update-custom"):
+            action = "update-sys"
+            i += 1
+        elif a in ("--fix-checksum", "--fix-nexus", "--fix-definitive"):
+            action = "fix-checksum"
+            i += 1
+        elif a == "--img" and i + 1 < len(args):
+            img = args[i + 1]
+            i += 2
+        elif a == "--dev" and i + 1 < len(args):
+            dev = args[i + 1]
+            i += 2
+        elif a == "--profile" and i + 1 < len(args):
+            profile = args[i + 1]
+            i += 2
+        elif a == "--tpl" and i + 1 < len(args):
+            tpl_file = args[i + 1]
+            i += 2
+        elif a == "--verify" and i + 1 < len(args):
+            verify_mode = args[i + 1]
+            i += 2
+        elif a == "--dry-run":
+            dry_run = True
+            i += 1
+        elif a == "--confirm":
+            confirm = True
+            i += 1
+        elif a == "--human":
+            out_mode = "human"
+            i += 1
+        elif a == "--json":
+            out_mode = "json"
+            i += 1
+        elif a in ("--plain", "-q", "--quiet"):
+            out_mode = "plain"
+            i += 1
+        else:
+            emit_err(2, f"unknown_arg:{a}", out_mode)
+    if verify_mode not in ("strict", "fast"):
+        emit_err(2, f"invalid_verify_mode:{verify_mode}", out_mode)
+    if not action:
+        emit_err(2, "missing_action", out_mode)
+    if not dry_run and not confirm:
+        emit_err(2, "confirmation_required_use_--confirm", out_mode)
+    dev = _validate_target(dev, out_mode)
+    if action == "fix-checksum":
+        if dry_run:
+            if out_mode == "json":
+                emit_json_ok(action="fix-checksum", dry_run=True, profile=profile, device=dev)
+            else:
+                print(f"[DRY-RUN OK] Ready to fix checksum on {dev} ({profile})")
+            sys.exit(0)
+        r = subprocess.run(_iris_cmd(["--fix-checksum", "--profile", profile, f"--{out_mode}", dev]))
+        sys.exit(r.returncode)
+    if not img or not os.path.isfile(img):
+        emit_err(3, f"image_not_found:{img}", out_mode)
+    det_res = subprocess.run(_iris_cmd(["--detect", "--json", img]), capture_output=True, text=True)
+    if det_res.returncode != 0:
+        emit_err(3, "iris_detect_failed", out_mode)
+    det = json.loads(det_res.stdout)
+    det_prof = det.get("profile", "unknown")
+    arch_type = det.get("architecture", "UNKNOWN_OR_NON_APA")
+    if arch_type == "UNKNOWN_OR_NON_APA":
+        emit_err(3, "unknown_or_non_apa_image", out_mode)
+    if profile not in ("custom", "auto") and det_prof != profile:
+        emit_err(3, f"profile_mismatch:expected_{profile}_got_{det_prof}", out_mode)
+    tmp_ext = tempfile.mkdtemp(prefix="gd_ext_")
+    try:
+        if not dry_run:
+            img = _extract_compressed_image(img, tmp_ext, out_mode)
+            if not os.path.isfile(img):
+                emit_err(3, f"image_not_found:{img}", out_mode)
+        zip_meta = _inspect_single_zip_member(img, out_mode)
+        img_bytes = zip_meta[1] if zip_meta else os.path.getsize(img)
+        with open_raw_device(dev, write=False) as probe_dev:
+            dev_bytes = probe_dev.size_bytes
+            if dev_bytes <= 0:
+                emit_err(3, f"cannot_read_target_size:{dev}", out_mode)
+            if dev_bytes < img_bytes:
+                emit_err(3, f"target_too_small:img_{img_bytes}_dev_{dev_bytes}", out_mode)
+            # Check existing Partition 3 data on target drive before wiping
+            inh_lbl, inh_dirs = "", []
+            if action == "flash-clean":
+                tgt_det = subprocess.run(_iris_cmd(["--detect", "--json", dev]), capture_output=True, text=True)
+                if tgt_det.returncode == 0:
+                    td = json.loads(tgt_det.stdout)
+                    if td.get("part3_has_data"):
+                        inh_lbl, inh_dirs = _read_existing_part3_tree(probe_dev)
+            if action == "update-sys":
+                if arch_type != "HYBRID_APA_EXFAT":
+                    emit_err(3, f"update_requires_hybrid_apa_exfat:{arch_type}", out_mode)
+                tgt_det = subprocess.run(_iris_cmd(["--detect", "--json", dev]), capture_output=True, text=True)
+                if tgt_det.returncode != 0:
+                    emit_err(3, "iris_detect_failed", out_mode)
+                td = json.loads(tgt_det.stdout)
+                tgt_arch = td.get("architecture", "UNKNOWN_OR_NON_APA")
+                tgt_prof = td.get("profile", "unknown")
+                if tgt_arch != "HYBRID_APA_EXFAT":
+                    emit_err(3, f"update_requires_hybrid_apa_exfat:target_{tgt_arch}", out_mode)
+                if det_prof in ("nexus", "definitive") and tgt_prof in ("nexus", "definitive") and det_prof != tgt_prof:
+                    emit_err(3, f"profile_mismatch:disk_{tgt_prof}_vs_img_{det_prof}", out_mode)
+                with _ImgStreamReader(img) as fimg:
+                    img_sec0 = fimg.read_exact(512)
+                dev_sec0 = probe_dev.read_at(0, 512)
+                try:
+                    i_p3_s, _, _ = read_mbr_partition3(img_sec0)
+                    d_p3_s, d_p3_sz, d_p3_tp = read_mbr_partition3(dev_sec0)
+                except ValueError:
+                    emit_err(3, "geom_mismatch", out_mode)
+                if d_p3_s <= 0:
+                    emit_err(3, f"part3_missing:{dev}", out_mode)
+                vbr_p3 = probe_dev.read_at(d_p3_s * 512, 512)
+                if vbr_p3[3:11] != b"EXFAT   ":
+                    emit_err(3, f"part3_not_exfat:{dev}", out_mode)
+                if i_p3_s != d_p3_s:
+                    emit_err(3, "geom_mismatch", out_mode)
+                if img_bytes < 16 * 1024 * 1024:
+                    emit_err(3, f"image_shorter_than_system_region:img_{img_bytes}_need_16777216", out_mode)
+                upd_bytes = (min(img_bytes, d_p3_s * 512) // 512) * 512
+        if dry_run:
+            if out_mode == "json":
+                if action == "update-sys":
+                    emit_json_ok(action="update-sys", dry_run=True, profile=det_prof, device=dev, verify_mode=verify_mode)
+                else:
+                    emit_json_ok(action="flash-clean", dry_run=True, profile=det_prof, architecture=arch_type, device=dev, verify_mode=verify_mode)
+            else:
+                print(f"[DRY-RUN OK] Ready for {action} on {dev} ({det_prof} | verify={verify_mode})")
+            sys.exit(0)
+        with open_raw_device(dev, write=False) as recheck_dev:
+            if recheck_dev.size_bytes != dev_bytes:
+                emit_err(3, f"device_changed_before_write:{dev}", out_mode)
+        _unmount_linux_partitions(dev, out_mode)
+        if action == "update-sys":
+            try:
+                with open_raw_device(dev, write=True, clean=False) as wdev:
+                    wrote_ok = False
+                    try:
+                        img_sha = _stream_write_and_hash(img, wdev, upd_bytes, out_mode)
+                        wrote_ok = True
+                        disk_sha = _verify_disk(img, wdev, upd_bytes, verify_mode, img_sha, out_mode)
+                    finally:
+                        if wrote_ok:
+                            sec0 = bytearray(wdev.read_at(0, 512))
+                            restore_mbr_partition3(sec0, d_p3_s, d_p3_sz, d_p3_tp)
+                            wdev.seek(0)
+                            wdev.write_aligned(sec0)
+                            wdev.flush()
+            except SystemExit:
+                raise
+            except Exception as ex:
+                sys.stderr.write(f"[UPDATE-ERR] {type(ex).__name__}: {ex}\n")
+                sys.stderr.flush()
+                if "verification_failed" in str(ex):
+                    emit_err(4, "verification_failed", out_mode)
+                emit_err(4, f"dd_update_or_verify_failed:{type(ex).__name__}:{ex}", out_mode)
+            _refresh_linux_kernel_table(dev)
+            eff_prof = det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
+            csum = _fix_apa_checksum(dev, eff_prof, out_mode)
+            if out_mode == "json":
+                emit_json_ok(
+                    action="update-sys",
+                    profile=profile,
+                    device=dev,
+                    checksum=csum,
+                    verify_mode=verify_mode,
+                    image_sha256=img_sha,
+                    disk_sha256=disk_sha,
+                )
+            elif out_mode == "plain":
+                print(f"STATUS=ok\nACTION=update-sys\nPROFILE={profile}\nDEVICE={dev}\nCHECKSUM={csum}\nVERIFY_MODE={verify_mode}\nIMAGE_SHA256={img_sha}")
+            else:
+                print(f"[OK] Updated {dev} ({profile}) | Checksum: {csum} | Verify: {verify_mode}")
+            sys.exit(0)
+        # Full clean flash
+        try:
+            with open_raw_device(dev, write=True) as wdev:
+                _purge_residual_apa_signatures(wdev)
+                img_sha = _stream_write_and_hash(img, wdev, img_bytes, out_mode)
+                disk_sha = _verify_disk(img, wdev, img_bytes, verify_mode, img_sha, out_mode)
+                if not arch_type.startswith("PURE_APA_NATIVE"):
+                    if out_mode == "human":
+                        sys.stderr.write("[2/4] Expanding partition 3 and formatting exFAT (32K)...\n")
+                    else:
+                        sys.stderr.write("STEP:EXPAND_FORMAT\n")
+                    sys.stderr.flush()
+                    sec0 = bytearray(wdev.read_at(0, 512))
+                    try:
+                        p3_start, p3_new_sz = expand_mbr_partition3(sec0, dev_bytes // 512, 0x07, min_start_lba=(img_bytes // 512))
+                        wdev.seek(0)
+                        wdev.write_aligned(sec0)
+                        wdev.flush()
+                    except Exception as ex:
+                        sys.stderr.write(f"[ERR-P3] {ex}\n"); sys.stderr.flush()
+                        emit_err(5, f"sfdisk_expand_failed:{ex}", out_mode)
+                    eff_prof = det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
+                    prof_file = PROFILES_DIR / f"{eff_prof}.json"
+                    prof_data = json.loads(prof_file.read_text(encoding="utf-8")) if prof_file.is_file() else {}
+                    dp = prof_data.get("data_partition") or prof_data.get("exfat") or {}
+                    tpl_lbl, tpl_dirs, tpl_clus = _load_template(tpl_file)
+                    fs_label = inh_lbl or tpl_lbl or dp.get("label", "nexus")
+                    base_dirs = tpl_dirs if tpl_dirs else (dp.get("folders") or ["DVD", "CD", "POPS", "VCD", "ART", "APPS", "CFG", "CHT", "THM", "VMC"])
+                    merged_dirs = list(dict.fromkeys([*base_dirs, *inh_dirs]))
+                    clus_bytes = tpl_clus if tpl_file else int(dp.get("cluster_bytes") or 32768)
+                    if out_mode == "human":
+                        sys.stderr.write("[3/4] Creating PSBBN folders and verifying APA checksum...\n")
+                    else:
+                        sys.stderr.write("STEP:FOLDERS_APA\n")
+                    sys.stderr.flush()
+                    try:
+                        format_exfat_partition(
+                            wdev,
+                            part_start_sector=p3_start,
+                            part_sectors=p3_new_sz,
+                            label=fs_label,
+                            folders=merged_dirs,
+                            cluster_bytes=clus_bytes,
+                        )
+                        wdev.flush()
+                    except Exception as ex:
+                        sys.stderr.write(f"[ERR-EXFAT] {ex}\n"); sys.stderr.flush()
+                        emit_err(5, f"mkfs_exfat_failed:{ex}", out_mode)
+        except SystemExit:
+            raise
+        except Exception as ex:
+            emit_err(4, f"dd_write_failed:{ex}", out_mode)
+        _refresh_linux_kernel_table(dev)
+        eff_prof = det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
+        csum = _fix_apa_checksum(dev, eff_prof, out_mode)
+        if arch_type.startswith("PURE_APA_NATIVE"):
+            if out_mode == "json":
+                emit_json_ok(
+                    action="flash-clean",
+                    profile=profile,
+                    layout="pure_apa",
+                    device=dev,
+                    checksum=csum,
+                    verify_mode=verify_mode,
+                    image_sha256=img_sha,
+                    disk_sha256=disk_sha,
+                )
+            elif out_mode == "plain":
+                print(f"STATUS=ok\nPROFILE={profile}\nLAYOUT=pure_apa\nDEVICE={dev}\nCHECKSUM={csum}\nVERIFY_MODE={verify_mode}\nIMAGE_SHA256={img_sha}")
+            else:
+                print(f"[OK] Flashed {dev} ({profile} | Pure APA Native) | Checksum: {csum} | Image SHA256: {img_sha}")
+        else:
+            part3_node = dev if IS_WINDOWS else (f"{dev}p3" if dev[-1].isdigit() else f"{dev}3")
+            if out_mode == "json":
+                emit_json_ok(
+                    action="flash-clean",
+                    profile=profile,
+                    device=dev,
+                    part3=part3_node,
+                    checksum=csum,
+                    verify_mode=verify_mode,
+                    image_sha256=img_sha,
+                    disk_sha256=disk_sha,
+                )
+            elif out_mode == "plain":
+                print(f"STATUS=ok\nPROFILE={profile}\nDEVICE={dev}\nPART3={part3_node}\nCHECKSUM={csum}\nVERIFY_MODE={verify_mode}\nIMAGE_SHA256={img_sha}")
+            else:
+                print(f"[OK] Flashed {dev} ({profile}) | Checksum: {csum} | Image SHA256: {img_sha}")
+    finally:
+        shutil.rmtree(tmp_ext, ignore_errors=True)
+if __name__ == "__main__":
+    main()

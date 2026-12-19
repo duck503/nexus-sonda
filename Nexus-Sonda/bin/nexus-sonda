@@ -1,5 +1,5 @@
 #!/bin/bash
+# [EASTER EGG - nexus-sonda] "If I have learned anything today, it is because I have stood on the shoulders of Giants." — Nexus Sonda Wrapper
 set -euo pipefail
-BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "${BIN_DIR}/.." && pwd)"
-exec "${ROOT_DIR}/lib/sonda.sh" "$@"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 -u "${SCRIPT_DIR}/nexus-sonda.py" "$@"

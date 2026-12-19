@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 import tkinter as tk
 
+try:
+    from config import px
+except ImportError:  # sin config (tests aislados): sin compensacion
+    def px(value, cfg=None, hwnd=None):
+        return max(1, int(round(float(value))))
+
 def _draw_round_rect(cv, x1, y1, x2, y2, r, fill, outline=""):
     r = max(2, min(r, (x2 - x1) // 2, (y2 - y1) // 2))
     pts = [
@@ -14,21 +20,26 @@ class PillButton(tk.Frame):
     def __init__(self, parent, text, cmd, bg="#2563eb", fg="#ffffff", hover="#1d4ed8",
                  pad_x=16, height=36, radius=14, font=("Sans", 10, "bold")):
         super().__init__(parent, bg=parent["bg"])
+        pad_x, height, radius = px(pad_x), px(height), px(radius)   # compensacion DPI (Windows)
         self.text = text
         self.cmd = cmd
         self.pad_x = pad_x
         self.h = height
         self.r = radius
         self.font = font
+        self._base_font = font
         self.state = {"enabled": True, "bg": bg, "fg": fg, "hover": hover}
         self.cv = tk.Canvas(self, height=height, bd=0, highlightthickness=0, bg=parent["bg"], cursor="hand2")
         self.cv.pack(fill="x")
-        self.cv.configure(width=max(115, len(text) * 8 + pad_x * 2))
+        self.cv.configure(width=self._min_width(text))
         self.cv.bind("<Configure>", lambda e: self.draw())
         self.cv.bind("<Enter>", lambda e: self.state["enabled"] and self.draw(self.state["hover"]))
         self.cv.bind("<Leave>", lambda e: self.draw())
         self.cv.bind("<Button-1>", lambda e: self.state["enabled"] and self.cmd and self.cmd())
         self.draw()
+
+    def _min_width(self, text):
+        return max(px(115), px(len(text) * 8) + self.pad_x * 2)
 
     def draw(self, fill_c=None):
         self.cv.delete("all")
@@ -49,11 +60,12 @@ class PillButton(tk.Frame):
 
     def set_text(self, tx: str):
         self.text = tx
-        self.cv.configure(width=max(115, len(tx) * 8 + self.pad_x * 2))
+        self.cv.configure(width=self._min_width(tx))
         self.draw()
 
 class RoundedProgress(tk.Canvas):
     def __init__(self, parent, variable: tk.DoubleVar, height=12, fill="#10b981", trough="#0b1120"):
+        height = px(height)
         super().__init__(parent, height=height, bd=0, highlightthickness=0, bg=parent["bg"])
         self.var = variable
         self.h = height
@@ -83,6 +95,7 @@ class RoundedProgress(tk.Canvas):
 class RoundedCard(tk.Frame):
     def __init__(self, parent, bg="#1e293b", border="#334155", radius=14, padx=14, pady=10, cursor=""):
         super().__init__(parent, bg=parent["bg"], cursor=cursor)
+        radius, padx, pady = px(radius), px(padx), px(pady)
         self.card_bg = bg
         self.border_c = border
         self.r = radius
@@ -108,3 +121,8 @@ class RoundedCard(tk.Frame):
         _draw_round_rect(self.bg_cv, 0, 0, w, h, self.r, fill=self.border_c)
         _draw_round_rect(self.bg_cv, 2, 2, w - 2, h - 2, max(2, self.r - 2), fill=self.card_bg)
 
+
+def make_pill_btn(parent, text, cmd, bg="#2563eb", fg="#ffffff", hover="#1d4ed8",
+                  pad_x=16, pad_y=8, font=("Sans", 10, "bold")):
+    """Fabrica unica de PillButton (pad_y se acepta por compatibilidad y se ignora)."""
+    return PillButton(parent, text, cmd, bg=bg, fg=fg, hover=hover, pad_x=pad_x, font=font)

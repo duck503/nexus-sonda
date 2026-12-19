@@ -39,8 +39,73 @@ def baliza_analyze_sec0(sec0: bytes, profile_override: str = "") -> dict:
         "calc_definitive": f"{calc_df:#010x}",
     }
 
+
+class _WinRawStreamAdapter:
+    r"""File-like sector-aligned adapter over ssr.open_raw_device for Windows \\.\PhysicalDriveN."""
+    def __init__(self, path: str, write: bool = False):
+        from ssr import open_raw_device
+        self._dev = open_raw_device(path, write=write)
+        self._pos = 0
+        self.size = self._dev.size_bytes
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._dev.close()
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        if whence == 0:
+            self._pos = max(0, offset)
+        elif whence == 1:
+            self._pos = max(0, self._pos + offset)
+        elif whence == 2:
+            self._pos = max(0, self.size + offset)
+        return self._pos
+
+    def read(self, size: int = -1) -> bytes:
+        if size == 0 or self._pos >= self.size:
+            return b""
+        if size < 0:
+            size = self.size - self._pos
+        size = min(size, self.size - self._pos)
+        aligned_start = (self._pos // 512) * 512
+        lead = self._pos - aligned_start
+        aligned_len = ((lead + size + 511) // 512) * 512
+        raw = self._dev.read_at(aligned_start, aligned_len)
+        self._pos += size
+        return raw[lead : lead + size]
+
+    def write(self, data: bytes | bytearray) -> int:
+        raw_b = bytes(data)
+        if not raw_b:
+            return 0
+        aligned_start = (self._pos // 512) * 512
+        lead = self._pos - aligned_start
+        end_pos = self._pos + len(raw_b)
+        aligned_end = ((end_pos + 511) // 512) * 512
+        total_len = aligned_end - aligned_start
+        if lead == 0 and len(raw_b) == total_len:
+            buf = raw_b
+        else:
+            existing = bytearray(self._dev.read_at(aligned_start, total_len))
+            existing[lead : lead + len(raw_b)] = raw_b
+            buf = bytes(existing)
+        self._dev.seek(aligned_start)
+        self._dev.write_aligned(buf)
+        self._dev.flush()
+        self._pos = end_pos
+        return len(raw_b)
+
+def _open_iris_target(path: str, mode: str = "rb", buffering: int = -1):
+    if os.name == "nt" and str(path).lower().startswith("\\\\.\\"):
+        return _WinRawStreamAdapter(str(path), write=("+" in mode or "w" in mode))
+    if buffering >= 0:
+        return open(path, mode, buffering=buffering)
+    return open(path, mode)
+
 def baliza_fix_checksum(target: str, profile_override: str = "") -> dict:
-    with open(target, "rb") as f:
+    with _open_iris_target(target, "rb") as f:
         sec0 = bytearray(f.read(512))
     info = baliza_analyze_sec0(bytes(sec0), profile_override)
     if not info["has_apa"]:
@@ -52,11 +117,11 @@ def baliza_fix_checksum(target: str, profile_override: str = "") -> dict:
         raise RuntimeError(f"unsupported_profile:{prof}")
     csum = (sum(struct.unpack("<109I", sec0[4:440])) if prof == "definitive" else sum(struct.unpack("<127I", sec0[4:512]))) & 0xFFFFFFFF
     sec0[:4] = struct.pack("<I", csum)
-    with open(target, "r+b") as f:
+    with _open_iris_target(target, "r+b") as f:
         f.write(sec0)
         f.flush()
         os.fsync(f.fileno())
-    return {"schema_version": 1, "status": "ok", "action": "fix-checksum", "profile": prof, "checksum": f"{csum:#010x}"}
+    return {"schema_version": 2, "status": "ok", "action": "fix-checksum", "profile": prof, "checksum": f"{csum:#010x}"}
 # ==============================================================================
 
 def _pick_single_img(names):
@@ -90,13 +155,13 @@ def _read_sec0_stream(p: str):
         sec0 = proc.stdout.read(512)
         proc.stdout.close(); proc.terminate(); proc.wait()
         return sec0, True
-    with open(p, "rb") as f:
+    with _open_iris_target(p, "rb") as f:
         return f.read(512), False
 
 def _scan_apa_chain(p: str, total_sectors: int):
     chain, seen, sec, last_end = [], set(), 0, 0
     try:
-        with open(p, "rb") as f:
+        with _open_iris_target(p, "rb", buffering=0) as f:
             while sec not in seen and sec < total_sectors and len(chain) < 256:
                 seen.add(sec); f.seek(sec * 512); hdr = f.read(512)
                 if len(hdr) < 512 or hdr[4:8] != b"APA\x00": break
@@ -122,13 +187,13 @@ def _inspect_exfat_part3(p: str, mbr_parts: list, size_bytes: int, compressed: b
     if size_bytes < base + 65536:
         return res
     try:
-        with open(p, "rb") as f:
+        with _open_iris_target(p, "rb") as f:
             f.seek(base)
             vbr = f.read(512)
             if len(vbr) < 512 or vbr[3:11] != b"EXFAT   ":
                 return res
             res["part3_present"] = True
-            fat_off, clus_off, clus_cnt, root_clus = struct.unpack("<IIII", vbr[80:96])
+            fat_off, _fat_len, clus_off, clus_cnt, root_clus = struct.unpack("<IIIII", vbr[80:100])
             sec_shift, spc_shift = vbr[108], vbr[109]
             if sec_shift < 9 or sec_shift > 12 or spc_shift > 25:
                 return res
@@ -153,26 +218,24 @@ def _inspect_exfat_part3(p: str, mbr_parts: list, size_bytes: int, compressed: b
                     if etype == 0x83 and buf[off + 1] > 0:
                         nlen = min(buf[off + 1], 11)
                         res["part3_label"] = buf[off + 2 : off + 2 + nlen * 2].decode("utf-16le", "ignore")
-                    elif etype == 0x85 and off + 64 <= len(buf) and buf[off + 32] == 0xC0:
-                        attr = struct.unpack("<H", buf[off + 4 : off + 6])[0]
-                        fclus = struct.unpack("<I", buf[off + 52 : off + 56])[0]
-                        if attr & 0x10:
-                            if fclus >= 2:
-                                queue.append(fclus)
-                        else:
-                            res["part3_has_data"] = True
-                            return res
+                    elif etype == 0x85:
+                        res["part3_has_data"] = True
+                        return res
     except Exception:
         pass
     return res
 
 def inspect_target(p: str, profile_override: str = "", full_chain: bool = True) -> dict:
-    st_file = os.stat(p)
-    if stat.S_ISBLK(st_file.st_mode):
-        with open(p, "rb") as f_blk:
-            size_bytes = f_blk.seek(0, os.SEEK_END)
+    if os.name == "nt" and str(p).lower().startswith("\\\\.\\"):
+        with _open_iris_target(p, "rb") as f_blk:
+            size_bytes = f_blk.size
     else:
-        size_bytes = st_file.st_size
+        st_file = os.stat(p)
+        if stat.S_ISBLK(st_file.st_mode):
+            with _open_iris_target(p, "rb") as f_blk:
+                size_bytes = f_blk.seek(0, os.SEEK_END)
+        else:
+            size_bytes = st_file.st_size
     total_sectors = size_bytes // 512
     sec0, compressed = _read_sec0_stream(p)
     bal = baliza_analyze_sec0(sec0, profile_override)
@@ -194,7 +257,7 @@ def inspect_target(p: str, profile_override: str = "", full_chain: bool = True) 
 
     p3_info = _inspect_exfat_part3(p, mbr_parts, size_bytes, compressed)
     return {
-        "schema_version": 1, "status": "ok", "target": p, "size_bytes": size_bytes, "size_gib": round(size_bytes / (1024**3), 2),
+        "schema_version": 2, "status": "ok", "target": p, "size_bytes": size_bytes, "size_gib": round(size_bytes / (1024**3), 2),
         "total_sectors": total_sectors, "compressed": compressed,
         "profile": bal["profile"], "checksum_status": bal["checksum_status"], "range": bal["range"],
         "stored": bal["stored"], "calc_nexus": bal["calc_nexus"], "calc_definitive": bal["calc_definitive"],
@@ -217,17 +280,18 @@ def main():
     args = ap.parse_args()
 
     t = args.target
-    if not os.path.exists(t) and os.path.exists(f"/dev/{t}"):
+    is_win_raw = (os.name == "nt" and t.lower().startswith("\\\\.\\"))
+    if not is_win_raw and not os.path.exists(t) and os.path.exists(f"/dev/{t}"):
         t = f"/dev/{t}"
-    if not os.path.exists(t):
-        msg = json.dumps({"schema_version": 1, "status": "error", "code": 1, "message": "not_found"}) if args.out == "json" else f"[ERROR] Target not found: {t}"
+    if not is_win_raw and not os.path.exists(t):
+        msg = json.dumps({"schema_version": 2, "status": "error", "code": 1, "message": "not_found"}) if args.out == "json" else f"[ERROR] Target not found: {t}"
         print(msg, file=sys.stdout if args.out == "json" else sys.stderr)
         sys.exit(1)
 
-    if stat.S_ISBLK(os.stat(t).st_mode) and os.geteuid() != 0:
+    if not is_win_raw and stat.S_ISBLK(os.stat(t).st_mode) and hasattr(os, "geteuid") and os.geteuid() != 0:
         if sys.stdin.isatty():
             os.execvp("sudo", ["sudo", sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
-        msg = json.dumps({"schema_version": 1, "status": "error", "code": 6, "error_code": "root_required", "message": "Administrator privileges (sudo) are required to inspect a block device."}) if args.out == "json" else "[ERROR 6] Administrator privileges (sudo) are required to inspect a block device."
+        msg = json.dumps({"schema_version": 2, "status": "error", "code": 6, "error_code": "root_required", "message": "Administrator privileges (sudo) are required to inspect a block device."}) if args.out == "json" else "[ERROR 6] Administrator privileges (sudo) are required to inspect a block device."
         print(msg, file=sys.stdout if args.out == "json" else sys.stderr)
         sys.exit(6)
 
@@ -273,7 +337,7 @@ def main():
             human = f"Cannot repair checksum for profile '{raw.split(':', 1)[1]}'. Specify --profile nexus or definitive."
         else:
             human = human_map.get(raw, raw)
-        msg = json.dumps({"schema_version": 1, "status": "error", "code": 3, "error_code": raw, "message": human}) if args.out == "json" else f"[ERROR 3] {human}"
+        msg = json.dumps({"schema_version": 2, "status": "error", "code": 3, "error_code": raw, "message": human}) if args.out == "json" else f"[ERROR 3] {human}"
         print(msg, file=sys.stdout if args.out == "json" else sys.stderr)
         sys.exit(3)
 

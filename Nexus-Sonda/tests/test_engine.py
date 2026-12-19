@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""
-Hardware-free automated test suite for Nexus Sonda v0.5.0 backend:
-- dtr.py (8 MiB bounded write, single-pass SHA-256, strict & fast verify)
-- iris.py (MBR/APA detection, schema_version: 1, checksum fix)
-- goldendisk.sh (safety gates, exit codes, JSON v1 contract)
-"""
 import json
 import os
 import struct
@@ -12,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +17,6 @@ import dtr
 import iris
 
 def make_dummy_apa_image(path: Path, size_mb: int = 4, corrupt_csum: bool = False) -> None:
-    """Creates a minimal valid MBR + APA Sector 0 dummy image in /tmp."""
     total = size_mb * 1024 * 1024
     with open(path, "wb") as f:
         f.truncate(total)
@@ -76,37 +70,44 @@ class TestNexusSondaEngine(unittest.TestCase):
         v_bad = dtr.verify_written(str(src), str(dst), size_bytes, mode="fast", precomputed_img_sha=w_res["image_sha256"])
         self.assertFalse(v_bad["ok"])
 
-    def test_02_iris_inspect_and_checksum_repair_v1(self):
+    def test_02_iris_inspect_and_checksum_repair_v2(self):
         img = self.tdir / "apa_dummy.img"
         make_dummy_apa_image(img, size_mb=4, corrupt_csum=True)
 
         bad_info = iris.inspect_target(str(img))
-        self.assertEqual(bad_info.get("schema_version"), 1)
+        self.assertEqual(bad_info.get("schema_version"), 2)
         self.assertEqual(bad_info.get("checksum_status"), "invalid")
 
         fix_res = iris.baliza_fix_checksum(str(img), "nexus")
-        self.assertEqual(fix_res.get("schema_version"), 1)
+        self.assertEqual(fix_res.get("schema_version"), 2)
         self.assertEqual(fix_res.get("status"), "ok")
 
         ok_info = iris.inspect_target(str(img))
         self.assertEqual(ok_info.get("checksum_status"), "valid")
 
-    def test_03_goldendisk_cli_safety_and_json_v1(self):
-        gd = LIB / "goldendisk.sh"
-        r_noconf = subprocess.run([str(gd), "--flash-clean", "--img", "/tmp/none.img", "--dev", "/dev/null", "--json"], capture_output=True, text=True)
+        zpath = self.tdir / "apa_dummy.zip"
+        with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(img, arcname="apa_dummy.img")
+        z_info = iris.inspect_target(str(zpath))
+        self.assertEqual(z_info.get("schema_version"), 2)
+        self.assertEqual(z_info.get("profile"), "nexus")
+
+    def test_03_goldendisk_cli_safety_and_json_v2(self):
+        gd = LIB / "goldendisk.py"
+        r_noconf = subprocess.run([sys.executable, str(gd), "--flash-clean", "--img", "/tmp/none.img", "--dev", "/dev/null", "--json"], capture_output=True, text=True)
         self.assertEqual(r_noconf.returncode, 2)
         j1 = json.loads(r_noconf.stdout)
-        self.assertEqual(j1.get("schema_version"), 1)
+        self.assertEqual(j1.get("schema_version"), 2)
         self.assertEqual(j1.get("status"), "error")
 
-        r_badv = subprocess.run([str(gd), "--flash-clean", "--img", "/tmp/none.img", "--dev", "/dev/null", "--verify", "turbo", "--dry-run", "--json"], capture_output=True, text=True)
+        r_badv = subprocess.run([sys.executable, str(gd), "--flash-clean", "--img", "/tmp/none.img", "--dev", "/dev/null", "--verify", "turbo", "--dry-run", "--json"], capture_output=True, text=True)
         self.assertEqual(r_badv.returncode, 2)
-        self.assertEqual(json.loads(r_badv.stdout).get("schema_version"), 1)
+        self.assertEqual(json.loads(r_badv.stdout).get("schema_version"), 2)
 
-        r_nodev = subprocess.run([str(gd), "--flash-clean", "--img", "/tmp/none.img", "--dev", "/dev/nonexistent_sonda_dev", "--dry-run", "--json"], capture_output=True, text=True)
+        r_nodev = subprocess.run([sys.executable, str(gd), "--flash-clean", "--img", "/tmp/none.img", "--dev", "/dev/nonexistent_sonda_dev", "--dry-run", "--json"], capture_output=True, text=True)
         self.assertEqual(r_nodev.returncode, 3)
         j3 = json.loads(r_nodev.stdout)
-        self.assertEqual(j3.get("schema_version"), 1)
+        self.assertEqual(j3.get("schema_version"), 2)
         self.assertIn("device_not_found", j3.get("error_code", ""))
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 
-__all__ = ["write_stream", "verify_written", "check_update_geometry"]
+__all__ = ["write_stream", "verify_written", "check_update_geometry", "inspect_single_zip_member", "ImgStreamReader", "extract_compressed_image"]
 
 WRITE_CHUNK = 8 * 1024 * 1024   # 8 MiB window
 VERIFY_CHUNK = 4 * 1024 * 1024  # 4 MiB window
@@ -177,3 +177,226 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+import lzma
+import tarfile
+import zipfile
+from pathlib import Path
+
+def inspect_single_zip_member(src_path: str):
+    if not zipfile.is_zipfile(src_path):
+        return None
+    with zipfile.ZipFile(src_path) as zf:
+        files = [
+            zi for zi in zf.infolist()
+            if not zi.is_dir()
+            and not zi.filename.startswith("__MACOSX/")
+            and not os.path.basename(zi.filename).startswith("._")
+        ]
+        if len(files) != 1 or not files[0].filename.lower().endswith(".img"):
+            raise RuntimeError("iris_detect_failed")
+        zi = files[0]
+        if zi.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or zi.file_size <= 0:
+            raise RuntimeError("iris_detect_failed")
+        return zi.filename, int(zi.file_size)
+
+class ImgStreamReader:
+    def __init__(self, src_path: str):
+        self._zf = None
+        if zipfile.is_zipfile(src_path):
+            self._zf = zipfile.ZipFile(src_path)
+            self._f = self._zf.open(self._first_member(), "r")
+            self.seekable = False
+        else:
+            self._f = open(src_path, "rb")
+            self.seekable = True
+
+    def _first_member(self):
+        """Primer fichero util del zip (ignora directorios, __MACOSX y ._*)."""
+        files = [
+            zi for zi in self._zf.infolist()
+            if not zi.is_dir()
+            and not zi.filename.startswith("__MACOSX/")
+            and not os.path.basename(zi.filename).startswith("._")
+        ]
+        if not files:
+            raise RuntimeError("zip_empty")
+        return files[0]
+
+    def read_exact(self, size: int) -> bytes:
+        chunks = []
+        rem = size
+        while rem > 0:
+            b = self._f.read(rem)
+            if not b:
+                break
+            chunks.append(b)
+            rem -= len(b)
+        return b"".join(chunks)
+
+    def read_at(self, offset: int, size: int) -> bytes:
+        if self.seekable:
+            self._f.seek(offset)
+            return self.read_exact(size)
+        if self._zf is not None:
+            self._f.close()
+            self._f = self._zf.open(self._first_member(), "r")
+        skip = offset
+        while skip > 0:
+            b = self._f.read(min(WRITE_CHUNK, skip))
+            if not b:
+                return b""
+            skip -= len(b)
+        return self.read_exact(size)
+
+    def close(self):
+        try: self._f.close()
+        except Exception: pass
+        if self._zf is not None:
+            try: self._zf.close()
+            except Exception: pass
+
+    def __enter__(self): return self
+    def __exit__(self, exc_type, exc, tb): self.close()
+
+def extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str = "human") -> str:
+    low = src_path.lower()
+    if zipfile.is_zipfile(src_path):
+        inspect_single_zip_member(src_path)
+        return src_path
+    if not low.endswith((".zip", ".xz", ".tar.gz", ".tgz", ".7z")):
+        return src_path
+    sys.stderr.write("[0.5/4] Extracting compressed image...\n" if out_mode == "human" else "STEP:EXTRACT_IMG\n")
+    sys.stderr.flush()
+    def pick_one(names: list[str]) -> str:
+        files = [n for n in names if not n.endswith("/") and not n.startswith("__MACOSX/") and not os.path.basename(n).startswith("._")]
+        if len(files) != 1 or not files[0].lower().endswith(".img"):
+            raise RuntimeError("iris_detect_failed")
+        return files[0]
+    def stream_copy(fobj, out_file: Path) -> str:
+        with open(out_file, "wb") as dst:
+            while True:
+                chunk = fobj.read(4 * 1024 * 1024)
+                if not chunk: break
+                dst.write(chunk)
+        return str(out_file)
+    dst_dir = Path(tmp_dir)
+    if low.endswith((".img.xz", ".xz")):
+        out_f = dst_dir / Path(src_path).stem
+        if not str(out_f).lower().endswith(".img"):
+            out_f = dst_dir / "extracted.img"
+        with open(src_path, "rb") as raw_in, lzma.open(raw_in, "rb") as fin:
+            return stream_copy(fin, out_f)
+    if low.endswith((".tar.gz", ".tgz")):
+        with tarfile.open(src_path, "r:gz") as tf:
+            mems = {m.name: m for m in tf.getmembers() if m.isfile()}
+            mem = mems[pick_one(list(mems.keys()))]
+            fin = tf.extractfile(mem)
+            if fin is None: raise RuntimeError("iris_detect_failed")
+            return stream_copy(fin, dst_dir / os.path.basename(mem.name))
+    if low.endswith(".7z"):
+        try:
+            out_l = subprocess.check_output(["7z", "l", "-ba", src_path], text=True)
+            mem = pick_one([l.split()[-1] for l in out_l.splitlines() if l.strip()])
+            out_f = dst_dir / os.path.basename(mem)
+            proc = subprocess.Popen(["7z", "e", "-so", src_path, mem], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            res_p = stream_copy(proc.stdout, out_f)
+            if proc.stdout: proc.stdout.close()
+            if proc.wait() != 0: raise RuntimeError("iris_detect_failed")
+            return res_p
+        except Exception:
+            raise RuntimeError("iris_detect_failed")
+    return src_path
+
+def stream_write_and_hash(img_path: str, raw_dev, total_bytes: int, out_mode: str = "human") -> str:
+    h = hashlib.sha256()
+    written = 0
+    last_pct = -1
+    raw_dev.seek(0)
+    with ImgStreamReader(img_path) as fin:
+        while written < total_bytes:
+            to_read = min(WRITE_CHUNK, total_bytes - written)
+            chunk = fin.read_exact(to_read)
+            if not chunk:
+                break
+            h.update(chunk)
+            if len(chunk) % 512 != 0:
+                chunk = chunk + (b"\x00" * (512 - (len(chunk) % 512)))
+            raw_dev.write_aligned(chunk)
+            written += len(chunk)
+            pct = int((written * 100) / total_bytes) if total_bytes > 0 else 100
+            if pct != last_pct:
+                last_pct = pct
+                mb_done = written // (1024 * 1024)
+                mb_tot = total_bytes // (1024 * 1024)
+                if out_mode == "human":
+                    sys.stderr.write(f"\r[1/4] Writing drive: {pct}% ({mb_done}/{mb_tot} MB)")
+                else:
+                    sys.stderr.write(f"PROGRESS:{pct}%|{mb_done}/{mb_tot} MB\n")
+                sys.stderr.flush()
+    if out_mode == "human":
+        sys.stderr.write("\n")
+        sys.stderr.flush()
+    raw_dev.flush()
+    if written < total_bytes:
+        raise RuntimeError(f"image_truncated:wrote_{written}_of_{total_bytes}")
+    return h.hexdigest()
+
+def _first_diff(a: bytes, b: bytes) -> int:
+    n = min(len(a), len(b))
+    step = 4096
+    for i in range(0, n, step):
+        if a[i:i + step] != b[i:i + step]:
+            j = i
+            while j < min(i + step, n) and a[j] == b[j]:
+                j += 1
+            return j
+    return n if len(a) != len(b) else -1
+
+def _locate_mismatch(img_path: str, raw_dev, total_bytes: int) -> int:
+    """Segunda pasada (solo si la verificacion ya fallo): primer offset distinto."""
+    with ImgStreamReader(img_path) as fin:
+        off = 0
+        while off < total_bytes:
+            step = min(VERIFY_CHUNK, total_bytes - off)
+            ib = fin.read_exact(step)
+            db = raw_dev.read_at(off, step)
+            k = _first_diff(ib, db)
+            if k >= 0:
+                return off + k
+            off += step
+    return -1
+
+def verify_disk_raw(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha: str, out_mode: str = "human") -> str:
+    sys.stderr.write(f"[1.5/4] Verifying written disk ({mode})...\n" if out_mode == "human" else "VERIFYING_HASH\n")
+    sys.stderr.flush()
+    if mode == "fast":
+        head_len = min(total_bytes, 64 * 1024 * 1024)
+        tail_len = min(max(0, total_bytes - head_len), 16 * 1024 * 1024)
+        with ImgStreamReader(img_path) as fin:
+            ih = fin.read_exact(head_len)
+            dh = raw_dev.read_at(0, head_len)
+            if ih != dh:
+                raise RuntimeError(f"verification_failed:head_off_{_first_diff(ih, dh)}_of_{total_bytes}")
+            if tail_len > 0 and fin.seekable:
+                tail_off = ((total_bytes - tail_len) // 512) * 512
+                actual_tail = total_bytes - tail_off
+                it = fin.read_at(tail_off, actual_tail)
+                dt = raw_dev.read_at(tail_off, actual_tail)
+                if it != dt:
+                    raise RuntimeError(f"verification_failed:tail_off_{tail_off + _first_diff(it, dt)}_of_{total_bytes}")
+        return "fast_verified"
+    h = hashlib.sha256()
+    checked = 0
+    while checked < total_bytes:
+        step = min(WRITE_CHUNK, total_bytes - checked)
+        block = raw_dev.read_at(checked, step)
+        if len(block) != step:
+            raise RuntimeError(f"verification_failed:short_read_off_{checked}_of_{total_bytes}")
+        h.update(block)
+        checked += step
+    disk_sha = h.hexdigest()
+    if disk_sha != img_sha:
+        off = _locate_mismatch(img_path, raw_dev, total_bytes)
+        raise RuntimeError(f"verification_failed:off_{off}_of_{total_bytes}")
+    return disk_sha
