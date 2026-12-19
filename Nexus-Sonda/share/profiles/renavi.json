@@ -1,0 +1,10 @@
+{
+  "id": "renavi",
+  "name": "PSBBN ReNavi",
+  "layout": "pure_apa",
+  "checksum": {
+    "byte_start": 4,
+    "byte_end": 512,
+    "words": 127
+  }
+}

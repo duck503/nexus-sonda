@@ -1,0 +1,16 @@
+@echo off
+setlocal
+cd /d "%~dp0..\.."
+echo [1/3] Installing build dependencies...
+python -m pip install --upgrade pip pyinstaller pillow
+echo [2/3] Building nexus-sonda.exe (UAC Admin enabled)...
+python -m PyInstaller --clean --noconfirm packaging\windows\nexus-sonda.spec
+if errorlevel 1 (
+    echo [ERROR] Build failed!
+    pause
+    exit /b 1
+)
+powershell -NoProfile -Command "(Get-FileHash dist\nexus-sonda.exe -Algorithm SHA256).Hash.ToLower() + '  nexus-sonda.exe' | Out-File -Encoding ascii dist\nexus-sonda.exe.sha256"
+echo [3/3] Build OK -> dist\nexus-sonda.exe (+ nexus-sonda.exe.sha256)
+type dist\nexus-sonda.exe.sha256
+pause

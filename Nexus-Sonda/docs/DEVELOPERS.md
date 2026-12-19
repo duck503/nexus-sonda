@@ -1,0 +1,214 @@
+# Nexus Sonda — Developer & Integrator Guide (Contract v2)
+
+Nexus Sonda ships a cross-platform (Linux & Windows 11), non-interactive backend that third-party frontends, launchers and
+installers can invoke **without re-implementing** MBR/APA logic, exFAT formatting, sector-aligned I/O or OS-drive safety checks.
+
+* Machine-readable output follows **Contract v2** (`"schema_version": 2`).
+* `lib/dtr.py` keeps its **v1** output for backward compatibility.
+* The contract is additive: new fields may appear; existing fields, exit codes and progress line prefixes do not change within a major contract version.
+* Windows support is **experimental**; the contract is identical on both platforms. See [WINDOWS.md](WINDOWS.md).
+
+---
+
+## 1. Architecture
+
+```text
+bin/nexus-sonda(.py)  ─►  lib/goldendisk.py  ─►  lib/iris.py      (read-only inspection, APA checksum)
+        │                        │            └►  lib/ssr/        (raw I/O, MBR, exFAT, platform safety)
+        │                        └────────────►  lib/dtr.py       (bounded streaming write + SHA-256 verify)
+        └─► gui/ (Tkinter)  — a client of the same CLI/API, no private backend
+```
+
+| Module | Role | Interface |
+| :--- | :--- | :--- |
+| `bin/nexus-sonda.py` | Unified entry point; routes discovery, diagnostics and write actions; elevates (sudo / UAC) | CLI |
+| `lib/goldendisk.py` | Pre-flight safety, Partition 3 expansion, exFAT format, profile layouts, APA finalization | CLI |
+| `lib/iris.py` | Read-only MBR/APA/exFAT inspector; APA checksum validation and repair | Python API + CLI |
+| `lib/dtr.py` | Bounded `8 MiB` streaming writer/verifier (`write`, `verify`, `geom`) | Python API + CLI (v1) |
+| `lib/ssr/rawdev.py` | Sector-aligned raw device: `PosixRawDevice`, `Win32RawDevice` | Python API |
+| `lib/ssr/platform_posix.py`, `platform_win.py` | OS-drive protection, bus-safety checks, volume lock/dismount, I/O priority | Python API |
+| `lib/ssr/mbr.py`, `exfat.py`, `disks.py` | MBR editing, exFAT formatter, drive enumeration | Python API |
+
+All of `lib/ssr/` is MIT-licensed and importable on its own.
+
+---
+
+## 2. Integration workflow
+
+Third-party frontends (Python, Node/Electron, C#, C++, shell) should follow three stages. **Never skip stage 2.**
+
+```text
+  1. DISCOVER   --list-disks, --detect / --inspect        read-only
+  2. SIMULATE   same command + --dry-run                   zero writes
+  3. EXECUTE    same command + --confirm  (+ --json)       destructive
+```
+
+### Stage 1 — Discovery (read-only)
+
+```bash
+nexus-sonda --list-disks --json
+nexus-sonda --detect --json sample.zip
+```
+
+`--list-disks` hides OS drives; `--include-system` only *displays* them, they stay non-writable. On Windows every write action additionally probes the drive's bus and refuses unsafe ones (exit `6`; `unsafe_bus_type:<n>`, `unsafe_fixed_scsi_bus:1`, `bus_query_failed:<winerr>`).
+Each entry carries `path`, `size_bytes`, `size_human`, `model`, `transport`, `removable`, `is_system`.
+
+### Stage 2 — Pre-flight (`--dry-run`)
+
+Validates the device (whole disk, writable, `512`-byte logical sectors), OS protection, bus safety, capacity, profile and geometry.
+
+```bash
+nexus-sonda --flash-clean --img sample.zip --dev /dev/sdX --verify fast --dry-run --json
+```
+
+On success the object has `"dry_run": true` and the fields the real run would report (`action`, `profile`, `device`, `verify_mode`, `architecture`).
+
+### Stage 3 — Execution
+
+```bash
+nexus-sonda --flash-clean --img sample.img --dev /dev/sdX --verify strict --confirm --json
+nexus-sonda --update-sys  --img sample.img --dev /dev/sdX --verify fast   --confirm --json
+nexus-sonda --flash-clean --profile custom --tpl share/profiles/nexus.json --img sample.img --dev /dev/sdX --confirm --json
+```
+
+On Windows replace `/dev/sdX` with `\\.\PhysicalDriveN`; the executable elevates itself through UAC.
+
+---
+
+## 3. JSON v2 schema & progress stream
+
+With `--json`, **progress is line-oriented on `stderr`** and **exactly one JSON object is printed on `stdout`** at the end.
+
+### `stderr` protocol
+
+| Line | Meaning |
+| :--- | :--- |
+| `STEP:EXTRACT_IMG` | Decompressing the source image |
+| `PROGRESS:<pct>%\|<done>/<total> MB` | Write progress (integer percent) |
+| `VERIFYING_HASH` | Read-back verification started |
+| `STEP:EXPAND_FORMAT` | Expanding Partition 3 and formatting exFAT |
+| `STEP:FOLDERS_APA` | Creating folders and finalizing the APA header |
+| `STEP:VERIFY_DL`, `STEP:EXTRACT_DL` | Release download phases (`fetch_release.py`) |
+
+Parsers must **ignore unknown lines**. Do not parse human-mode text.
+
+### `stdout` — success (exit `0`)
+
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `schema_version` | int | `2` |
+| `status` | string | `"ok"` |
+| `action` | string | `flash-clean`, `update-sys`, `fix-checksum` |
+| `profile` | string | `nexus`, `definitive`, `custom` |
+| `device` | string | Target whole disk |
+| `layout` | string | `"pure_apa"` for pure-APA images (flash only) |
+| `part3` | string | Partition 3 node when applicable (on Windows: the physical drive) |
+| `checksum` | string | Finalized APA header checksum (hex) |
+| `verify_mode` | string | `fast` or `strict` |
+| `image_sha256` | string | SHA-256 of the source image stream |
+| `disk_sha256` | string | `"fast_verified"` or the full digest in `strict` mode |
+| `dry_run` | bool | Present and `true` for simulations |
+
+### `stdout` — error (exit ≠ 0)
+
+```json
+{"schema_version": 2, "status": "error", "code": 4,
+ "error_code": "dd_update_or_verify_failed:RuntimeError:verification_failed:off_43003904_of_67108864",
+ "message": "System region write or SHA-256 verification failed."}
+```
+
+* `code` — integer exit code. Branch on this first.
+* `error_code` — `<identifier>[:<detail>]`. The identifier is stable; the detail is diagnostic.
+* `message` — human-readable, **not** a stable API.
+
+### Exit codes
+
+| Code | Category | Typical causes |
+| :---: | :--- | :--- |
+| `0` | Success | Operation or `--dry-run` completed |
+| `1` | Not found | `iris.py`: target does not exist |
+| `2` | CLI / confirmation | Unknown flag, bad `--verify`, missing action, missing `--confirm` |
+| `3` | Validation / geometry | Image missing, non-APA header, multi-file archive, profile mismatch, target too small, geometry mismatch, image shorter than the system region |
+| `4` | I/O / verification | Write error, mismatch in `strict`/`fast`, truncated image, device lost during write |
+| `5` | Partition / format | Partition 3 expansion or exFAT formatting failure |
+| `6` | Safety block | Active OS drive, unsafe bus, read-only media, busy volume, missing privileges |
+
+### Diagnostic details you may see in `error_code` (exit `4`)
+
+| Detail | Meaning |
+| :--- | :--- |
+| `head_off_<n>` / `tail_off_<n>` | `fast` verification found a mismatch at byte offset `n` in the head/tail window |
+| `off_<n>_of_<total>` | `strict` verification: first mismatching byte offset |
+| `short_read_off_<n>` | Disk returned fewer bytes than requested during verification |
+| `image_truncated:wrote_<x>_of_<y>` | Source stream ended before the expected byte count |
+| `win32_write_failed:<w>/<n>:off=<o>:err=<winerr>` | Windows write failed at offset `o` with Win32 error `winerr` |
+| `win32_device_lost:off=<o>:err=<winerr>` | Device stopped responding after a transient error; the write was aborted |
+
+A device-lost/`1167` abort deliberately **does not** seal Sector 0, so a half-written disk is not mistaken for a bootable one.
+
+---
+
+## 4. Python API
+
+Add `lib/` to `sys.path`:
+
+```python
+import sys; sys.path.insert(0, "lib")
+import iris, ssr
+
+for d in ssr.list_physical_disks(include_system=False):
+    print(d["path"], d["size_human"], d["transport"])
+
+info = iris.inspect_target("sample.img.xz")           # read-only
+print(info["architecture"], info["profile"], info.get("part3_has_data"))
+```
+
+Raw device (sector-aligned, bounded `8 MiB` buffer):
+
+```python
+from ssr.rawdev import open_raw_device
+
+with open_raw_device("/dev/sdX", write=False) as dev:     # \\.\PhysicalDriveN on Windows
+    first = dev.read_at(0, 512)
+```
+
+Rules for callers that write through `rawdev` directly:
+* offsets and lengths are multiples of `512`; one call ≤ `8 MiB`;
+* on Windows, write calls are split into `64 KiB` transfers, flushed every `SONDA_FLUSH_MIB` MiB (default `8`);
+* only transient Win32 errors (`21`, `121`, `1110`, `1117`) are retried (delays `0.35 s`, `1 s`, `2.5 s`, re-seeking to the absolute offset); `1167`/`55` and unknown errors abort immediately;
+* Sector 0 is written **last**, at close, and only if no write failed.
+
+---
+
+## 5. Declarative distribution profiles
+
+Add a PSBBN distribution without touching core code: place `share/profiles/<id>.json` with `id`, `title`, `repo`, `editions`,
+and `data_partition` (`label`, `cluster_bytes`, `folders`). Optional post-flash hooks live in `share/profiles/hooks/` and are
+path-validated (`invalid_hook_path` is returned for anything outside it).
+
+---
+
+## 6. Testing without hardware
+
+```bash
+python3 -m pytest -q tests          # engine, i18n consistency, Win32 raw-I/O simulation
+```
+
+* `tests/test_engine.py` — `dtr.py`, `iris.py`, `goldendisk.py` safety gates on dummy images.
+* `tests/test_rawdev_win32_sim.py` — `Win32RawDevice` against an in-memory fake `kernel32` (fragmentation, flush cadence, retry policy, `1167` abort, Sector 0 behaviour). Runs on Linux.
+* `tests/test_i18n.py` — identical keys and placeholders in `en/es/pt`, every `tr()` key defined.
+* `tests/test.ps1` — **Windows only**: creates an expandable **VHD** with `diskpart` so write paths are exercised without any physical media.
+
+> Policy: development tests on Windows run on a `.vhd`, never on a physical card or disk. A passing simulation does **not** prove behaviour with a given USB bridge.
+
+---
+
+## 7. Compatibility policy
+
+| Surface | Stability |
+| :--- | :--- |
+| CLI flags, exit codes, JSON v2 fields, `STEP:`/`PROGRESS:` prefixes | Stable within Contract v2 |
+| `error_code` identifiers (before the first `:`) | Stable; new ones may be added |
+| `error_code` details, `message`, human-mode output | Not stable |
+| `lib/ssr` Python API | Semver-minor additive; internal helpers start with `_` |
+| Windows write path | **Experimental** until promoted (see CHANGELOG) |

@@ -1,0 +1,13 @@
+{
+  "id": "definitive",
+  "name": "PSBBN Definitive Project",
+  "author": "CosmicScale",
+  "repo": "CosmicScale/PSBBN-Definitive-Project",
+  "mode": "official_repo",
+  "entrypoint": "PSBBN-Definitive-Patch.sh",
+  "checksum": {
+    "byte_start": 4,
+    "byte_end": 440,
+    "words": 109
+  }
+}
