@@ -92,7 +92,7 @@ class FlashTab(tk.Frame):
             self.lbl_repo_pre.pack(side="left", padx=(0, 6))
             self.lbl_def_link = tk.Label(self.repo_row, text="", font=("Sans", 10, "underline"), fg="#38bdf8", cursor="hand2", anchor="w")
             self.lbl_def_link.pack(side="left")
-            self.lbl_def_link.bind("<Button-1>", lambda e: __import__("webbrowser").open(json.loads((ROOT_DIR / "share/urls.json").read_text()).get(self.selected_card or "definitive", "")))
+            self.lbl_def_link.bind("<Button-1>", lambda e: self._open_repo())
             self.cache_bar = tk.Frame(p)
             self.cache_bar.pack(fill="x", side="bottom", pady=(8, 0))
             self.lbl_cache_stat = tk.Label(self.cache_bar, text="", font=("Sans", 8), anchor="w")
@@ -107,6 +107,18 @@ class FlashTab(tk.Frame):
             self._update_cache_bar()
             self.after(3000, self._hotplug_watch)
             self.after(10, lambda: (self.select_card(None), self._on_toggle_fast_verify()))
+
+    def _open_repo(self):
+            """Abre el repositorio oficial de la tarjeta seleccionada (la tarjeta Nexus es 'universal', su clave es 'nexus')."""
+            import webbrowser
+            key = {"universal": "nexus"}.get(self.selected_card or "definitive", self.selected_card or "definitive")
+            try:
+                urls = json.loads((ROOT_DIR / "share/urls.json").read_text(encoding="utf-8"))
+            except Exception:
+                return
+            url = urls.get(key, "")
+            if url.startswith("https://"):
+                webbrowser.open(url)
 
     def _cache_stats(self):
             cdir = config.get_paths()["img"]

@@ -9,6 +9,15 @@ from tab_extras import ExtrasTab
 from tab_settings import SettingsTab
 
 
+# Tamanos de la interfaz. En Windows cada nivel se veia un paso mas grande que en Linux, asi que
+# Windows usa una escala desplazada: Pequeno = mas pequeno que antes, Mediano = el Pequeno anterior,
+# Grande = el Mediano anterior.
+_LIN_MULT = {"small": 1.0, "medium": 1.15, "large": 1.3}
+_WIN_MULT = {"small": 0.88, "medium": 1.0, "large": 1.15}
+_LIN_DIMS = {"small": (1140, 720, 840), "medium": (1320, 820, 950), "large": (1480, 900, 1040)}
+_WIN_DIMS = {"small": (1040, 660, 760), "medium": (1140, 720, 840), "large": (1320, 820, 950)}
+
+
 def _tls_context():
     """Contexto TLS con verificacion de certificado (certifi si esta disponible, almacen del sistema si no)."""
     import ssl
@@ -58,7 +67,7 @@ class SondaApp(tk.Tk):
                     subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-c", f"sudo apt-get update && sudo apt-get install -y {' '.join(miss)}; read -p {shlex.quote(self.tr('GUI_PRESS_ENTER', 'Press Enter to close...'))}"])
 
     def _apply_window_geometry(self):
-            dims = {"small": (1140, 720, 840), "medium": (1320, 820, 950), "large": (1480, 900, 1040)}
+            dims = _WIN_DIMS if os.name == "nt" else _LIN_DIMS
             w, h_norm, _ = dims.get(self.ui_scale, dims["medium"])
             sw, sh = max(800, self.winfo_screenwidth()), max(600, self.winfo_screenheight())
             min_w, min_h = 760, 540
@@ -70,9 +79,9 @@ class SondaApp(tk.Tk):
 
     def _scale_fonts(self, root_w):
             import tkinter.font as tkfont
-            mult = {"small": 1.0, "medium": 1.15, "large": 1.3}.get(self.ui_scale, 1.15)
+            mult = (_WIN_MULT if os.name == "nt" else _LIN_MULT).get(self.ui_scale, 1.0 if os.name == "nt" else 1.15)
             fmin = 8 if os.name == "nt" else 9
-            mult *= ui_adjust(self.cfg)
+            mult *= ui_adjust(self.cfg)   # ajuste fino opcional (UI_ADJUST en settings.conf)
             if root_w is self and hasattr(self, "sidebar"):
                 self.sidebar.configure(width=px(220 * mult))
             for ch in root_w.winfo_children():

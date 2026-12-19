@@ -100,11 +100,11 @@ def dpi_factor(cfg: dict | None = None, hwnd=None) -> float:
 
 def ui_adjust(cfg: dict | None = None) -> float:
     """Ajuste fino del tamano de fuentes/widgets. UI_ADJUST=auto|<numero> en settings.conf.
-    Windows (auto): 0.87, porque en Windows cada nivel Pequeno/Mediano/Grande se veia un paso mas grande que en Linux."""
+    Por defecto 1.0 en todas las plataformas; la diferencia Windows/Linux ya esta en las tablas de app.py."""
     cfg = _DPI_CFG if cfg is None else cfg
     v = str(cfg.get("UI_ADJUST", "auto")).strip().lower()
     if v in ("auto", ""):
-        return 0.87 if _is_windows() else 1.0
+        return 1.0
     try:
         return min(1.5, max(0.6, float(v)))
     except ValueError:

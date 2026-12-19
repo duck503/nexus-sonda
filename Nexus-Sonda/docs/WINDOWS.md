@@ -61,4 +61,4 @@ Open a **Hardware report** issue with: Windows build, adapter/bridge model, `--l
 
 ## 7. Settings (Windows)
 
-`%APPDATA%\nexus-sonda\settings.conf` (or `sonda-portable-data\config\` in portable mode): `DPI_FACTOR=auto|off|<number>`, `UI_ADJUST=auto|<number>` (font/widget fine-tuning; `auto` = 0.87 on Windows), `UI_SCALE=small|medium|large`, `LANG=en|es|pt`, `THEME=dark|light`.
+`%APPDATA%\nexus-sonda\settings.conf` (or `sonda-portable-data\config\` in portable mode): `DPI_FACTOR=auto|off|<number>`, `UI_ADJUST=auto|<number>` (optional font/widget fine-tuning; default `1.0`), `UI_SCALE=small|medium|large`, `LANG=en|es|pt`, `THEME=dark|light`.
