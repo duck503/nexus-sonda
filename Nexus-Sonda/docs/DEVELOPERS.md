@@ -87,10 +87,16 @@ With `--json`, **progress is line-oriented on `stderr`** and **exactly one JSON 
 | `PROGRESS:<pct>%\|<done>/<total> MB` | Write progress (integer percent) |
 | `VERIFYING_HASH` | Read-back verification started |
 | `STEP:EXPAND_FORMAT` | Expanding Partition 3 and formatting exFAT |
+| `IO_EVENT:retry:<read\|write\|flush>:err=<winerr>:...` / `IO_EVENT:stall:<kind>:<secs>s:...` | Diagnostic lines (Windows): a transient I/O error was retried, or one operation took 1 s or more. At most 40 per run; ignore unknown lines |
+| `IO_EVENT:slow_chunk:off_mib=<n>:total=<s>:src_read=<s>:hash=<s>:write=<s>:slowest_call=<s>` | One 8 MiB window of the write loop took 1 s or more; shows whether the time went into reading the source image, hashing or writing to the device (all platforms; at most 40 `IO_EVENT` lines per run) |
+| `STEP:VERIFY_REOPEN` | Optional second verification through a fresh handle (`SONDA_VERIFY_REOPEN=1`; ignore unknown `STEP:` values) |
+| `STEP:FINAL_AUDIT` | Final read-only audit of the written drive (added in 0.6; see the contract rule below) |
 | `STEP:FOLDERS_APA` | Creating folders and finalizing the APA header |
 | `STEP:VERIFY_DL`, `STEP:EXTRACT_DL` | Release download phases (`fetch_release.py`) |
 
 Parsers must **ignore unknown lines**. Do not parse human-mode text.
+
+**Contract rule (v2, additive changes):** new `STEP:` tokens, new JSON fields and new `<identifier>` values inside `error_code` may be added in any minor release without changing `schema_version`. Existing tokens, fields, exit codes and meanings never change within v2. A consumer must therefore ignore unknown `STEP:` lines and unknown JSON fields, and branch on the numeric exit code first.
 
 ### `stdout` — success (exit `0`)
 
@@ -197,7 +203,7 @@ python3 -m pytest -q tests          # engine, i18n consistency, Win32 raw-I/O si
 * `tests/test_engine.py` — `dtr.py`, `iris.py`, `goldendisk.py` safety gates on dummy images.
 * `tests/test_rawdev_win32_sim.py` — `Win32RawDevice` against an in-memory fake `kernel32` (fragmentation, flush cadence, retry policy, `1167` abort, Sector 0 behaviour). Runs on Linux.
 * `tests/test_i18n.py` — identical keys and placeholders in `en/es/pt`, every `tr()` key defined.
-* `tests/test.ps1` — **Windows only**: creates an expandable **VHD** with `diskpart` so write paths are exercised without any physical media.
+* `testkit/windows/probar_windows.ps1` — **Windows only, real media**: guided hardware test (offers only USB/SD disks, never the system disk, and requires typing `BORRAR <n>`). Not part of the automatic suite; see [docs/TESTING.md](TESTING.md). For development without physical media use a **VHD** created with `diskpart` ([docs/WINDOWS.md](WINDOWS.md) §4).
 
 > Policy: development tests on Windows run on a `.vhd`, never on a physical card or disk. A passing simulation does **not** prove behaviour with a given USB bridge.
 

@@ -47,6 +47,7 @@ if [ -f "dist/nexus-sonda.exe" ]; then
     WIN_ZIP="dist/Nexus-Sonda-${VER_TAG}-windows-x86_64.zip"
     STAGE_DIR=$(mktemp -d /tmp/nh_win_zip.XXXXXX)
     cp -f "dist/nexus-sonda.exe" "${STAGE_DIR}/"
+    [ -f "dist/nexus-sonda-cli.exe" ] && cp -f "dist/nexus-sonda-cli.exe" "${STAGE_DIR}/"
     [ -f "${ROOT_DIR}/LICENSE" ] && cp -f "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/"
     [ -d "${ROOT_DIR}/share/licenses" ] && cp -f "${ROOT_DIR}/share/licenses/"* "${STAGE_DIR}/" 2>/dev/null || true
     if [ -f "${ROOT_DIR}/PORTADA.md" ]; then
@@ -61,13 +62,16 @@ if [ -f "dist/nexus-sonda.exe" ]; then
     (
         cd dist
         shopt -s nullglob
-        files=(nexus-sonda.exe Nexus-Sonda-${VER_TAG}*.AppImage Nexus-Sonda-${VER_TAG}*.zip)
+        files=(nexus-sonda.exe)
+        if [ -f nexus-sonda-cli.exe ]; then files+=(nexus-sonda-cli.exe); fi
+        files+=(Nexus-Sonda-${VER_TAG}*.AppImage Nexus-Sonda-${VER_TAG}*.zip)
         if [ ${#files[@]} -gt 0 ]; then
             { sha256sum "${files[@]}" | grep -v "\-old" || true; } > SHA256SUMS.txt
         fi
     )
     echo "=========================================="
-    echo "[OK] Ejecutable: $ROOT_DIR/dist/nexus-sonda.exe"
+    echo "[OK] Ejecutable (GUI):     $ROOT_DIR/dist/nexus-sonda.exe"
+    [ -f dist/nexus-sonda-cli.exe ] && echo "[OK] Ejecutable (consola): $ROOT_DIR/dist/nexus-sonda-cli.exe"
     echo "[OK] Paquete ZIP Windows: $ROOT_DIR/$WIN_ZIP"
     echo "[OK] Hashes unificados en dist/SHA256SUMS.txt:"
     cat dist/SHA256SUMS.txt

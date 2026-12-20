@@ -22,8 +22,8 @@ def _exfat_name_hash(name: str) -> int:
     h = 0
     for b in up:
         h = (((h & 1) << 15) | (h >> 1)) + b
-        h &= 0xFFFFFFFF
-    return h & 0xFFFF
+        h &= 0xFFFF   # la especificacion exFAT usa UInt16: se trunca en CADA paso, no solo al final
+    return h
 
 
 def _exfat_entry_checksum(entries: bytes) -> int:
@@ -32,8 +32,8 @@ def _exfat_entry_checksum(entries: bytes) -> int:
         if idx in (2, 3):
             continue
         csum = (((csum & 1) << 15) | (csum >> 1)) + b
-        csum &= 0xFFFFFFFF
-    return csum & 0xFFFF
+        csum &= 0xFFFF   # UInt16 en cada paso: con 0xFFFFFFFF el acarreo se colaba en la rotacion (~7 % de los formateos)
+    return csum
 
 
 def _dos_timestamp() -> int:

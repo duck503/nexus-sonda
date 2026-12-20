@@ -4,6 +4,7 @@ import ctypes
 import errno
 import mmap
 import os
+import sys
 import stat
 import time
 from ctypes import wintypes
@@ -22,16 +23,47 @@ def _env_mib(name: str, default: int, lo: int = 1, hi: int = 64) -> int:
     return max(lo, min(hi, v))
 
 
+def _env_kib(name: str, default: int, lo: int = 16, hi: int = 512) -> int:
+    """KiB por WriteFile; multiplo de 4 KiB. Tope 512 KiB (el limite que reportan los puentes probados)."""
+    try:
+        v = int(os.environ.get(name, "") or default)
+    except ValueError:
+        v = default
+    return (max(lo, min(hi, v)) // 4) * 4
+
+
 # Cada cuantos bytes escritos se fuerza un flush. Acota lo que queda pendiente en la cache del
 # puente USB/UAS (Windows) o del kernel (Linux). Ajustable sin recompilar: SONDA_FLUSH_MIB (1..64).
 FLUSH_EVERY = _env_mib("SONDA_FLUSH_MIB", 8) * 1024 * 1024
 IO_STEP = 64 * 1024                     # maximo por ReadFile/WriteFile
+STALL_SECONDS = 1.0                     # una operacion mas lenta que esto se registra como IO_EVENT:stall
+_now = time.perf_counter
+_events = 0
+
+
+def _io_event(msg: str) -> None:
+    """Linea de diagnostico en stderr (aditiva en el contrato v2; los consumidores ignoran lo desconocido).
+    Acotada a 40 por ejecucion para no inundar el log."""
+    global _events
+    if _events >= 40:
+        return
+    _events += 1
+    try:
+        sys.stderr.write(f"IO_EVENT:{msg}\n"); sys.stderr.flush()
+    except Exception:
+        pass
+
+
 RETRY_DELAYS = (0.35, 1.0, 2.5)         # reintentos ante errores transitorios (segundos)
 WIN_ERR_TRANSIENT = frozenset({21, 121, 1110, 1117})   # NOT_READY, SEM_TIMEOUT, MEDIA_CHANGED, IO_DEVICE
 WIN_ERR_GONE = frozenset({55, 1167})                   # DEV_NOT_EXIST, DEVICE_NOT_CONNECTED -> abortar ya
 
 
 class _BaseRawDevice:
+    def drop_cache(self) -> None:
+        """No-op por defecto; Linux invalida la cache de bloques (ver PosixRawDevice)."""
+        return None
+
     def __init__(self, path: str, write: bool = False):
         self.path = path
         self.write_mode = write
@@ -99,6 +131,12 @@ class PosixRawDevice(_BaseRawDevice):
     def __init__(self, path: str, write: bool = False):
         super().__init__(path, write=write)
         flags = os.O_RDWR if write else os.O_RDONLY
+        if write:
+            try:
+                if stat.S_ISBLK(os.stat(path).st_mode):
+                    flags |= os.O_EXCL   # bloque: falla con EBUSY si esta montado o reclamado; impide automontajes durante el volcado
+            except OSError:
+                pass
         self.fd = os.open(path, flags)
         self._last_fadvise = 0
 
@@ -148,6 +186,14 @@ class PosixRawDevice(_BaseRawDevice):
             self.flush()   # un fallo de fsync NO se reintenta: aborta
             self._since_flush = 0
         return total
+
+    def drop_cache(self) -> None:
+        """Invalida la cache de bloques del dispositivo (BLKFLSBUF) para que las lecturas salgan del medio."""
+        try:
+            import fcntl
+            fcntl.ioctl(self.fd, 0x1261, 0)   # BLKFLSBUF
+        except (ImportError, OSError):
+            pass
 
     def flush(self) -> None:
         if getattr(self, "fd", None) is None or not self.write_mode:
@@ -204,7 +250,7 @@ class Win32RawDevice(_BaseRawDevice):
     INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
     IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 
-    def __init__(self, path: str, write: bool = False, clean: bool = True):
+    def __init__(self, path: str, write: bool = False, clean: bool = True, direct: bool = False):
         super().__init__(path, write=write)
         from .platform_win import (
             _set_win_autoplay_suppress,
@@ -223,7 +269,8 @@ class Win32RawDevice(_BaseRawDevice):
         self.vol_handles = lock_and_dismount_disk_volumes(self.disk_num) if write else []
         k32 = _win_k32(); k32.CreateFileW.restype = wintypes.HANDLE
         access = (self.GENERIC_READ | self.GENERIC_WRITE) if write else self.GENERIC_READ
-        flags = self.FILE_FLAG_WRITE_THROUGH if write else 0
+        # direct=True (solo lectura): NO_BUFFERING, la lectura sale del medio y no de la cache del sistema
+        flags = self.FILE_FLAG_WRITE_THROUGH if write else (self.FILE_FLAG_NO_BUFFERING if direct else 0)
         self.handle = k32.CreateFileW(
             path,
             access,
@@ -268,7 +315,9 @@ class Win32RawDevice(_BaseRawDevice):
         if not ok:
             raise OSError(f"win32_seek_failed:{offset}")
 
-    WRITE_STEP = IO_STEP  # maximo por WriteFile (puentes USB-SD / USB3-SATA)
+    # Maximo por WriteFile (puentes USB-SD / USB3-SATA). Por defecto 64 KiB; SONDA_XFER_KIB solo para experimentos.
+    last_call_max = 0.0   # llamada WriteFile/ReadFile mas lenta desde que se puso a 0 (diagnostico)
+    WRITE_STEP = _env_kib("SONDA_XFER_KIB", IO_STEP // 1024) * 1024
 
     def _device_alive(self, k32) -> bool:
         out = ctypes.create_string_buffer(8)
@@ -288,6 +337,7 @@ class Win32RawDevice(_BaseRawDevice):
         1167/55 (desconectado) y cualquier error desconocido abortan de inmediato."""
         fn = k32.WriteFile if is_write else k32.ReadFile
         tag = "write" if is_write else "read"
+        t0 = _now()
         for attempt in range(len(RETRY_DELAYS) + 1):
             got = wintypes.DWORD(0)
             ok = fn(self.handle, ctypes.c_void_p(addr), n, ctypes.byref(got), None)
@@ -295,11 +345,17 @@ class Win32RawDevice(_BaseRawDevice):
             if ok:
                 if is_write and got.value != n:   # escritura parcial sin error: no recuperable con seguridad
                     raise OSError(f"win32_write_failed:{got.value}/{n}:off={abs_off}:err=0")
+                dt = _now() - t0
+                if dt > self.last_call_max:
+                    self.last_call_max = dt
+                if dt >= STALL_SECONDS:
+                    _io_event(f"stall:{tag}:{dt:.1f}s:off_mib={abs_off // (1024 * 1024)}:retries={attempt}")
                 return got.value
             if err in WIN_ERR_GONE:
                 self._device_gone = True
             if err in WIN_ERR_GONE or err not in WIN_ERR_TRANSIENT or attempt == len(RETRY_DELAYS):
                 raise OSError(f"win32_{tag}_failed:{got.value}/{n}:off={abs_off}:err={err}")
+            _io_event(f"retry:{tag}:err={err}:off_mib={abs_off // (1024 * 1024)}:attempt={attempt + 1}")
             time.sleep(RETRY_DELAYS[attempt])
             if not self._device_alive(k32):
                 self._device_gone = True
@@ -311,14 +367,19 @@ class Win32RawDevice(_BaseRawDevice):
         raise OSError(f"win32_{tag}_failed:retries_exhausted:off={abs_off}")
 
     def _flush_checked(self, k32) -> None:
+        t0 = _now()
         for attempt in range(len(RETRY_DELAYS) + 1):
             if k32.FlushFileBuffers(self.handle):
+                dt = _now() - t0
+                if dt >= STALL_SECONDS:
+                    _io_event(f"stall:flush:{dt:.1f}s:retries={attempt}")
                 return
             err = ctypes.get_last_error()
             if err in WIN_ERR_GONE:
                 self._device_gone = True
                 raise OSError(f"win32_flush_failed:err={err}")
             if err in WIN_ERR_TRANSIENT and attempt < len(RETRY_DELAYS):
+                _io_event(f"retry:flush:err={err}:attempt={attempt + 1}")
                 time.sleep(RETRY_DELAYS[attempt])
                 continue
             return   # flush no soportado por el puente (p.ej. ERROR_INVALID_FUNCTION): WRITE_THROUGH ya cubre
@@ -406,7 +467,8 @@ class Win32RawDevice(_BaseRawDevice):
                 self.buf = None
 
 
-def open_raw_device(path: str, write: bool = False, clean: bool = True):
+def open_raw_device(path: str, write: bool = False, clean: bool = True, direct: bool = False):
+    """direct=True: lectura sin cache del sistema (Windows NO_BUFFERING; en Linux se usa drop_cache())."""
     if os.name == "nt":
-        return Win32RawDevice(path, write=write, clean=clean)
+        return Win32RawDevice(path, write=write, clean=clean, direct=direct)
     return PosixRawDevice(path, write=write)

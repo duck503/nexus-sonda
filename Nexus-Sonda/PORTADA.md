@@ -63,8 +63,8 @@ chmod +x Nexus-Sonda-v*-x86_64.AppImage        # browsers strip the executable b
 Windows builds are published **only as pre-releases** until the platform is promoted to stable.
 
 1. Download `Nexus-Sonda-vX.Y.Z-windows-x86_64.zip` and check it against `SHA256SUMS.txt`.
-2. Extract and run `nexus-sonda.exe` (UAC elevation is requested automatically).
-3. **Before touching a real card**, rehearse on a virtual disk with `tests\test.ps1` — see [docs/WINDOWS.md](docs/WINDOWS.md).
+2. Extract and run `nexus-sonda.exe` (UAC elevation is requested automatically). `nexus-sonda-cli.exe` is the same program as a console build, for terminals and scripts.
+3. **Before touching a real card**, rehearse on a virtual disk (VHD) created with `diskpart` — see [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ### Command line
 
@@ -76,7 +76,7 @@ sudo ./bin/nexus-sonda --flash-clean --img sample.img --dev /dev/sdX --verify st
 ```
 
 ```powershell
-PS> .\nexus-sonda.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive3 --dry-run --json
+PS> .\nexus-sonda-cli.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive3 --dry-run --json
 ```
 
 Full reference: **[docs/CLI.md](docs/CLI.md)** · Integrators: **[docs/DEVELOPERS.md](docs/DEVELOPERS.md)**.
@@ -99,7 +99,8 @@ lib/        goldendisk.py  iris.py  dtr.py  fetch_release.py  flash/inspect/veri
 lib/ssr/    rawdev, mbr, exfat, disks, platform_{posix,win}   MIT raw-I/O & safety library
 share/      lang/{en,es,pt}.lang  profiles/  icons/           localization and distribution profiles
 docs/       CLI.md  DEVELOPERS.md  WINDOWS.md                 documentation
-tests/      pytest suite, Win32 simulation, test.ps1 (VHD)   hardware-free tests
+tests/      pytest suite, Win32 simulation                    hardware-free tests
+testkit/    windows/ guided hardware-test kit                 for Windows testers (see docs/TESTING.md)
 ```
 
 ---
@@ -116,7 +117,7 @@ Beyond the GUI, Nexus Sonda is an **open, safe, reusable backend** for flashing 
 
 - **v0.5.0 — *"Iris Tribute"*:** Linux stable. Unified **Iris** inspector, single-pass bounded I/O engine (`dtr.py`), guided Local Image flow, built-in sudo prompt, Iris diagnostics with Sector 0 backup, non-destructive `--update-sys`.
 
-  **Windows preview:** hardened Win32 raw I/O (64 KiB transfers, periodic flush, safe retries, Sector 0 last), DPI-aware GUI, VHD test bench. Promotion path in [docs/WINDOWS.md](docs/WINDOWS.md#5-promotion-criteria-experimental--beta--stable).
+  **Windows preview:** hardened Win32 raw I/O (64 KiB transfers, periodic flush, safe retries, Sector 0 last), DPI-aware GUI, VHD rehearsal procedure and a guided test kit for testers. Promotion path in [docs/WINDOWS.md](docs/WINDOWS.md#5-promotion-criteria-experimental--beta--stable).
 
 - **v0.4.0 — *"Hello Moon"*:** Modular lateral GUI, PSBBN Nexus & custom images, `--update-nexus`, Artwork sync, Portable mode, ExtraLab.
 

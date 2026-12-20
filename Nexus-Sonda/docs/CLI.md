@@ -6,7 +6,7 @@ For Windows-specific safety rules and the hardware-free test bench, see [WINDOWS
 
 | | |
 | :--- | :--- |
-| **Entry point** | `bin/nexus-sonda` (Linux/AppImage) · `bin/nexus-sonda.py` · `nexus-sonda.exe` (Windows) |
+| **Entry point** | `bin/nexus-sonda` (Linux/AppImage) · `bin/nexus-sonda.py` · `nexus-sonda.exe` (Windows, GUI build) · `nexus-sonda-cli.exe` (Windows, console build: use it from terminals and scripts) |
 | **Machine output** | `--json` (Contract **v2**, `"schema_version": 2`) · `--plain` (`KEY=value`) · `--human` (default) |
 | **Safety switches** | `--dry-run` (zero writes) · `--confirm` (mandatory for any write) |
 | **Platform status** | Linux: stable · Windows 11: **experimental** (see [WINDOWS.md](WINDOWS.md)) |
@@ -25,6 +25,7 @@ nexus-sonda --detect <image|device> [--json|--plain]  Fast layout / profile dete
 nexus-sonda --flash-clean   --img F --dev D ...       Clean flash + expand Partition 3 + exFAT format
 nexus-sonda --update-sys    --img F --dev D ...       Non-destructive system update (keeps Partition 3 data)
 nexus-sonda --fix-checksum  --dev D ...               Repair the APA header checksum only
+nexus-sonda --diag D [--bench-mib N] [--out F]        Read-only diagnostic report (JSON, no serial numbers) for hardware reports
 nexus-sonda --launch-definitive                       Clone/update and run PSBBN Definitive (Linux only)
 nexus-sonda --version | --help
 ```
@@ -62,9 +63,11 @@ python3 ./lib/iris.py --inspect --json sample.zip        # full MBR/APA/exFAT st
 
 ```powershell
 # Windows 11 (elevated PowerShell)
-PS> .\nexus-sonda.exe --list-disks --json
-PS> .\nexus-sonda.exe --detect .\sample.img.xz
+PS> .\nexus-sonda-cli.exe --list-disks --json
+PS> .\nexus-sonda-cli.exe --detect .\sample.img.xz
 ```
+
+> `nexus-sonda.exe` is the windowed (GUI) build: started from a terminal it prints nothing unless its output is redirected. `nexus-sonda-cli.exe` is the same program attached to the console; use it for interactive work and scripts.
 
 `--detect`/`--inspect` report `architecture` (`HYBRID_APA_EXFAT` or `PURE_APA_NATIVE`), `profile`, and, for hybrid images,
 `part3_present`, `part3_has_data`, `part3_label`. Scripts should **warn or back up user files** when `part3_has_data` is true
@@ -81,7 +84,7 @@ sudo ./bin/nexus-sonda --update-sys  --img sample.img --dev /dev/sdX --verify st
 ```
 
 ```powershell
-PS> .\nexus-sonda.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive3 --verify fast --dry-run --json
+PS> .\nexus-sonda-cli.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive3 --verify fast --dry-run --json
 ```
 
 ### Step 3 — Execute (`--confirm`)
@@ -140,9 +143,9 @@ Stable `KEY=value` lines, one per field (`STATUS=ok`, `ACTION=…`, `PROFILE=…
 | **1** | Target not found (`iris.py` only) | `not_found` |
 | **2** | CLI misuse | `unknown_arg`, `missing_action`, `invalid_verify_mode`, `confirmation_required_use_--confirm` |
 | **3** | Validation / geometry | `image_not_found`, `unknown_or_non_apa_image`, `profile_mismatch`, `target_too_small`, `unsupported_sector_size`, `update_requires_hybrid_apa_exfat`, `part3_missing`, `part3_not_exfat`, `geom_mismatch`, `image_shorter_than_system_region` |
-| **4** | I/O or verification | `dd_write_failed`, `verification_failed`, `dd_update_or_verify_failed:<type>:<detail>`; detail may carry `head_off_…`, `tail_off_…`, `off_<byte>_of_<total>`, `image_truncated:wrote_X_of_Y`, `win32_device_lost`, `win32_write_failed:…:err=<code>` |
+| **4** | I/O or verification | `dd_write_failed`, `verification_failed`, `final_audit_failed:<problems>`, `dd_update_or_verify_failed:<type>:<detail>`; detail may carry `head_off_…`, `tail_off_…`, `off_<byte>_of_<total>`, `image_truncated:wrote_X_of_Y`, `win32_device_lost`, `win32_write_failed:…:err=<code>` |
 | **5** | Partition / format | `sfdisk_expand_failed`, `sfdisk_p3_failed`, `mkfs_exfat_failed` |
-| **6** | Safety block | `device_read_only`, `umount_busy`, `root_required`, OS drive, unsafe bus, busy volume |
+| **6** | Safety block | `device_read_only`, `umount_busy`, `device_busy`, `root_required`, OS drive, unsafe bus, busy volume |
 
 Always branch on the numeric `code` first and treat `error_code` as `<identifier>[:<detail>]`; the detail part is diagnostic and may grow.
 
@@ -152,6 +155,10 @@ Always branch on the numeric `code` first and treat `error_code` as `<identifier
 
 | Name | Where | Effect |
 | :--- | :--- | :--- |
+| `SONDA_XFER_KIB` | environment | Windows only, experimental: KiB per `WriteFile` (16-512, default 64). Raise only on a sacrificial drive; large writes were the original cause of bridge disconnects |
+| `SONDA_VERIFY_REOPEN` | environment | `1` re-compares image vs medium through a fresh handle after writing (default `0`) |
+| `SONDA_FINAL_CHECK` | environment | `0` disables the final read-back audit (default `1`) |
+| `SONDA_TMPDIR` | environment | Directory for temporary extraction of compressed images (default: next to the source image) |
 | `SONDA_FLUSH_MIB` | environment | Windows raw writes: flush interval in MiB (default `8`, range `1–64`). Lower it (e.g. `2`) for fragile USB bridges |
 | `SONDA_DEF_DIR` | environment | Directory used by `--launch-definitive` (Linux) |
 | `DPI_FACTOR` | `settings.conf` | GUI on Windows: `auto` (default), `off`, or a number such as `1.25` |

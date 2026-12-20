@@ -11,6 +11,8 @@ if errorlevel 1 (
     exit /b 1
 )
 powershell -NoProfile -Command "(Get-FileHash dist\nexus-sonda.exe -Algorithm SHA256).Hash.ToLower() + '  nexus-sonda.exe' | Out-File -Encoding ascii dist\nexus-sonda.exe.sha256"
-echo [3/3] Build OK -> dist\nexus-sonda.exe (+ nexus-sonda.exe.sha256)
+powershell -NoProfile -Command "(Get-FileHash dist\nexus-sonda-cli.exe -Algorithm SHA256).Hash.ToLower() + '  nexus-sonda-cli.exe' | Out-File -Encoding ascii dist\nexus-sonda-cli.exe.sha256"
+echo [3/3] Build OK -> dist\nexus-sonda.exe (GUI) and dist\nexus-sonda-cli.exe (console), each with a .sha256
 type dist\nexus-sonda.exe.sha256
+type dist\nexus-sonda-cli.exe.sha256
 pause

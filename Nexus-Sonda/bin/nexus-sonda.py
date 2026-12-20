@@ -57,6 +57,8 @@ Options:
   --json                    Emit structured JSON output (schema_version: 2)
   --plain                   Emit plain key=value output
   --version                 Show version information
+  --diag DEVICE             Read-only diagnostic report (JSON, no serial numbers); --out FILE also saves it as UTF-8
+  --bench-mib N             With --diag: size of the read benchmark in MiB (1-512)
   --help, -h                Show this help message
 """
     )
@@ -189,6 +191,27 @@ def main() -> None:
                 print(f"{d['path']}\t{d['size_human']}\t{d['model']}\t{d['transport']}")
         return
 
+    if "--diag" in args:
+        i = args.index("--diag")
+        if i + 1 >= len(args):
+            sys.exit("Usage: --diag <device> [--bench-mib N]")
+        dev_arg = args[i + 1]
+        bench = 64
+        if "--bench-mib" in args and args.index("--bench-mib") + 1 < len(args):
+            try: bench = max(1, min(512, int(args[args.index("--bench-mib") + 1])))
+            except ValueError: pass
+        _elevate_if_needed()
+        from ssr.diag import collect_diag
+        text = json.dumps(collect_diag(dev_arg, bench, get_version()), indent=2)
+        if "--out" in args and args.index("--out") + 1 < len(args):
+            out_path = args[args.index("--out") + 1]
+            with open(out_path, "w", encoding="utf-8", newline="\n") as fo:   # UTF-8 directo, sin depender de la redireccion del shell
+                fo.write(text + "\n")
+            print(f"[OK] Diagnostic report written to {out_path}", file=sys.stderr)
+        print(text)
+        sys.stdout.flush()
+        return
+
     if "--gui" in args or not args:
         if getattr(sys, "frozen", False):
             sys.path.insert(0, str(ROOT_DIR / "gui"))
@@ -242,12 +265,19 @@ def main() -> None:
         if idx + 1 >= len(args):
             sys.exit("Missing target for --detect")
         tgt = args[idx + 1]
-        cmd = _py_module_cmd(IRIS_BIN, ["--detect", tgt])
+        iris_args = ["--detect", tgt]
         if out_json:
-            cmd.append("--json")
+            iris_args.append("--json")
         elif "--plain" in args:
-            cmd.append("--plain")
-        sys.exit(subprocess.run(cmd).returncode)
+            iris_args.append("--plain")
+        if getattr(sys, "frozen", False):
+            # Ejecutable congelado: un proceso hijo no hereda la salida redirigida (el exe es de ventana),
+            # asi que se ejecuta en este mismo proceso, igual que las acciones de flasheo.
+            sys.argv = ["iris.py", *iris_args]
+            import iris
+            iris.main()
+            return
+        sys.exit(subprocess.run(_py_module_cmd(IRIS_BIN, iris_args)).returncode)
 
     # Forward flash/update/checksum actions directly to goldendisk.py
     action_flags = (

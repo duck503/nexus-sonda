@@ -35,14 +35,19 @@
 Development tests **must not** use physical cards or disks. Use a virtual disk:
 
 ```powershell
-PS> .\tests\test.ps1                        # creates and attaches an expandable VHD
-PS> .\nexus-sonda.exe --list-disks --include-system --json     # identify the VHD's PhysicalDriveN
-PS> .\nexus-sonda.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive<N> --verify strict --dry-run --json
-PS> .\nexus-sonda.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive<N> --verify strict --confirm --json
-PS> .\tests\test.ps1 -CleanupOnly            # detaches and deletes the VHD
+PS> diskpart                                # elevated; then, inside diskpart:
+DISKPART> create vdisk file=C:\test_sonda.vhd maximum=8192 type=expandable   # must be larger than the image
+DISKPART> attach vdisk
+DISKPART> exit
+PS> .\nexus-sonda-cli.exe --list-disks --include-system --json     # identify the VHD's PhysicalDriveN
+PS> .\nexus-sonda-cli.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive<N> --verify strict --dry-run --json
+PS> .\nexus-sonda-cli.exe --flash-clean --img .\sample.img --dev \\.\PhysicalDrive<N> --verify strict --confirm --json
+PS> diskpart                                # when finished, inside diskpart:
+DISKPART> select vdisk file=C:\test_sonda.vhd
+DISKPART> detach vdisk
+DISKPART> exit
+PS> Remove-Item C:\test_sonda.vhd           # deletes the virtual disk
 ```
-
-Manual equivalent: `diskpart` → `create vdisk file=C:\test_sonda.vhd maximum=4096 type=expandable` → `attach vdisk`.
 
 Only after the VHD run passes, repeat once on a **sacrificial** card/adapter you can afford to lose, and compare against the Linux result for the same image (`sha256` of the written region).
 
