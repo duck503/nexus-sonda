@@ -18,6 +18,12 @@ def _payload(n):
     return bytes((i * 31 + 7) & 0xFF for i in range(n))
 
 
+# These tests use ordinary files as if they were block devices. On Windows the program opens real disks through
+# Win32RawDevice (\\.\PhysicalDriveN), which cannot open an ordinary file the same way; that code is covered by
+# test_rawdev_win32_sim.py and by the hardware tests, so here they only run on Linux and macOS.
+file_as_device = pytest.mark.skipif(os.name == "nt", reason="uses an ordinary file as a block device (POSIX only)")
+
+
 @pytest.mark.skipif(os.name == "nt", reason="PosixRawDevice is POSIX-only (os.open without O_BINARY, mmap, fadvise); "
                                             "on Windows the program uses Win32RawDevice, covered by test_rawdev_win32_sim.py")
 def test_readinto_exact_and_odd_size_write(tmp_path):
@@ -73,12 +79,14 @@ def _flash_like(tmp_path, n=3 * 1024 * 1024 + 4096):
     return img, dev, n
 
 
+@file_as_device
 def test_verify_reopen_ok_and_off_by_default(tmp_path, monkeypatch):
     img, dev, n = _flash_like(tmp_path)
     monkeypatch.setenv("SONDA_VERIFY_REOPEN", "1")
     goldendisk._verify_reopen(str(img), str(dev), n, "json")      # no lanza
 
 
+@file_as_device
 def test_verify_reopen_detects_difference(tmp_path, monkeypatch):
     img, dev, n = _flash_like(tmp_path)
     b = bytearray(dev.read_bytes()); b[2 * 1024 * 1024 + 17] ^= 0xFF; dev.write_bytes(b)
@@ -90,6 +98,7 @@ def test_verify_reopen_detects_difference(tmp_path, monkeypatch):
     goldendisk._verify_reopen(str(img), str(dev), n, "json")      # desactivado: no mira
 
 
+@file_as_device
 def test_verify_reopen_ignores_first_4k(tmp_path, monkeypatch):
     img, dev, n = _flash_like(tmp_path)
     b = bytearray(dev.read_bytes()); b[100] ^= 0xFF; dev.write_bytes(b)   # sellado/MBR lo cubre la auditoria
@@ -103,6 +112,7 @@ def test_parse_adapter_descriptor():
     assert parse_adapter_descriptor(b"\x00" * 4) == {}
 
 
+@file_as_device
 def test_collect_diag_has_no_serial_and_reads(tmp_path):
     dev = tmp_path / "d.img"; dev.write_bytes(_payload(8 * 1024 * 1024))
     fake = [{"path": str(dev), "model": "X", "serial": "SECRET123", "size_bytes": 1}]
