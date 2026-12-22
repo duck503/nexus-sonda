@@ -12,6 +12,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EXE_DIR="${1:?usage: make-diagnostics-zip.sh EXE_DIR [OUT_DIR]}"
 OUT_DIR="${2:-${ROOT_DIR}/dist}"
 
+# absolute paths: the zip is created from inside a temporary folder, so relative ones would break
+EXE_DIR="$(cd "$EXE_DIR" && pwd)"
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+
 ver="$(cut -d'|' -f1 "${ROOT_DIR}/VERSION" | tr -d '[:space:]')"
 [ -n "$ver" ] || { echo "ERROR: empty VERSION" >&2; exit 1; }
 
@@ -32,7 +37,6 @@ stage="$(mktemp -d "${TMPDIR:-/tmp}/nexus-sonda-diag.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 cp -- "${files[@]}" "$stage/"
 
-mkdir -p "$OUT_DIR"
 out="${OUT_DIR}/Nexus-Sonda-v${ver}-windows-diagnostics.zip"
 rm -f -- "$out"
 (cd "$stage" && zip -q -X "$out" -- *)

@@ -5,44 +5,51 @@
 # (SignPath Foundation) will be added as one extra job between "build-windows" and
 # "package-windows" once the project is approved; see docs/RELEASING.md.
 #
-# - Pull requests and pushes to "windows" or tags "v*" run the tests.
-# - Pushes to "windows", tags "v*" (and manual runs) also build the Windows executables and Linux AppImages.
+# - Pull requests, pushes of a tag and pushes to the "windows" branch run the tests.
+# - Tags "v*", pushes to the "windows" branch and manual runs also build the Windows executables, the Linux
+#   AppImages and the diagnostics kit.
 # - Only tags create a DRAFT release. A human reviews it and publishes it by hand.
 
 name: build
 
 on:
   push:
-    branches: [windows]
     tags: ["v*"]
+    # Every push to the "windows" (release-candidate) branch also builds everything as a rehearsal: it uploads
+    # artifacts only and NEVER creates a release (that needs a tag).
+    branches: [windows]
   pull_request:
   workflow_dispatch:
 
 # Nothing is allowed by default; each job asks only for what it needs.
 permissions: {}
 
+# The project lives in the "Nexus-Sonda" folder of the repository (see tools/despegar.sh), so every command runs there.
+# Paths given to actions (artifact upload/download) are written from the repository root.
+defaults:
+  run:
+    working-directory: Nexus-Sonda
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  # The exact Python used for the hardware-tested builds.
+  # The exact Python used for the hardware-tested builds. Linux runners are pinned to ubuntu-24.04 (not
+  # "ubuntu-latest") because "latest" moved to Ubuntu 26.04, which has no Python 3.12.8 build for setup-python.
   PYTHON_VERSION: "3.12.8"
-
-defaults:
-  run:
-    working-directory: Nexus-Sonda
 
 jobs:
   test:
     name: tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,12 +60,19 @@ jobs:
       - name: Install pinned test dependencies
         run: python -m pip install --require-hashes --no-deps -r packaging/requirements-test.txt
       - name: Run the automated tests
-        run: python -m pytest -q tests
+        # -v names every test; faulthandler_timeout prints the stack of any test that runs for more than 2 minutes,
+        # so a hang shows where it is instead of silently using up the runner.
+        env:
+          # Windows only, for now: no diff of failed assertions. Some tests compare multi-megabyte buffers, and
+          # pytest's diff of those can take hours. Plain failures show up in seconds.
+          PYTEST_ADDOPTS: ${{ runner.os == 'Windows' && '--assert=plain' || '' }}
+        run: python -m pytest -v -o faulthandler_timeout=120 tests
 
   build-windows:
     name: build Windows executables (unsigned)
+    timeout-minutes: 40
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/windows' || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/windows'
     runs-on: windows-latest
     permissions:
       contents: read
@@ -114,12 +128,14 @@ jobs:
 
   # SIGNING GOES HERE (after SignPath Foundation approves the project): a job "sign-windows" that
   # downloads "windows-unsigned", submits it to SignPath and uploads "windows-signed". Then change
-  # the download below from "windows-unsigned" to "windows-signed". See docs/RELEASING.md.
+  # the downloads in "package-windows" and "package-diagnostics" from "windows-unsigned" to "windows-signed".
+  # See docs/RELEASING.md.
 
   package-windows:
     name: package the Windows zip
+    timeout-minutes: 15
     needs: build-windows
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -148,8 +164,9 @@ jobs:
 
   package-diagnostics:
     name: package the Windows diagnostics kit
+    timeout-minutes: 15
     needs: build-windows
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -159,12 +176,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-unsigned
-          path: Nexus-Sonda/dist
-      - name: Build diagnostics zip
-        run: |
-          mkdir -p out
-          bash packaging/windows/make-diagnostics-zip.sh dist out
-          ls -l out
+          path: Nexus-Sonda/stage
+      - name: Assemble the kit (same executables as the Windows zip)
+        run: bash packaging/windows/make-diagnostics-zip.sh stage out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-diagnostics
@@ -174,9 +188,10 @@ jobs:
 
   build-appimage:
     name: build AppImage (${{ matrix.mode }})
+    timeout-minutes: 40
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/windows' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/windows'
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
@@ -217,9 +232,13 @@ jobs:
 
   release:
     name: draft release
+    timeout-minutes: 15
     needs: [package-windows, package-diagnostics, build-appimage]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .      # this job has no checkout: it only handles the downloaded assets
     permissions:
       contents: write       # create the draft release
       id-token: write       # build provenance attestation
@@ -249,4 +268,3 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "$TAG" \
             --notes "Draft created by CI. Write the release notes, check SHA256SUMS.txt and publish by hand."
-

@@ -18,6 +18,8 @@ def _payload(n):
     return bytes((i * 31 + 7) & 0xFF for i in range(n))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="PosixRawDevice is POSIX-only (os.open without O_BINARY, mmap, fadvise); "
+                                            "on Windows the program uses Win32RawDevice, covered by test_rawdev_win32_sim.py")
 def test_readinto_exact_and_odd_size_write(tmp_path):
     n = dtr.WRITE_CHUNK + 1000 + 3          # no multiplo de 512 y mayor que un trozo
     data = _payload(n)
