@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # [EASTER EGG - goldendisk.py] "If I have learned anything today, it is because I have stood on the shoulders of Giants." — Nexus Sonda SSR Engine
+import errno
 import hashlib
 import json
 import lzma
@@ -27,6 +28,7 @@ from ssr import (
     restore_mbr_partition3,
 )
 from ssr.rawdev import CHUNK_BYTES
+from ssr.audit import audit_final_state
 IRIS_BIN = SCRIPT_DIR / "iris.py"
 def _iris_cmd(extra: list[str]) -> list[str]:
     if getattr(sys, "frozen", False):
@@ -57,6 +59,9 @@ HUMAN_ERRORS = {
     "dd_update_or_verify_failed": "System region write or SHA-256 verification failed.",
     "sfdisk_p3_failed": "Failed to restore Partition 3 entry in MBR.",
     "dd_write_failed": "Raw disk write failed or was interrupted.",
+    "device_busy": "Target drive is in use by another process or mounted ({v}). Close it and retry.",
+    "insufficient_temp_space": "Not enough free space to extract the compressed image ({v}).",
+    "final_audit_failed": "Final read-back audit failed ({v}). Do not trust this drive: flash again or try another adapter/card.",
     "verification_failed": "SHA-256 verification failed after writing.",
     "sfdisk_expand_failed": "Failed to expand Partition 3 to full disk capacity.",
     "mkfs_exfat_failed": "Failed to format Partition 3 as exFAT.",
@@ -141,7 +146,7 @@ def _validate_target(dev: str, out_mode: str) -> str:
     if prot:
         emit_err(6, reason or f"os_protected:{real_dev}", out_mode)
     return real_dev
-from dtr import ImgStreamReader as _ImgStreamReader, extract_compressed_image as _dtr_extract, inspect_single_zip_member as _dtr_zip, stream_write_and_hash as _stream_write_and_hash, verify_disk_raw as _dtr_verify
+from dtr import _first_diff, ImgStreamReader as _ImgStreamReader, extract_compressed_image as _dtr_extract, inspect_single_zip_member as _dtr_zip, stream_write_and_hash as _stream_write_and_hash, verify_disk_raw as _dtr_verify
 from ssr.exfat import load_exfat_template as _load_template, read_existing_part3_tree as _read_existing_part3_tree
 def _inspect_single_zip_member(src_path: str, out_mode: str):
     try:
@@ -184,6 +189,67 @@ def _verify_disk(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha: s
     except RuntimeError as e:
         sys.stderr.write(f"[VERIFY-ERR] {e}\n"); sys.stderr.flush()
         emit_err(4, str(e) or "verification_failed", out_mode)
+def _verify_reopen(img: str, dev: str, total_bytes: int, out_mode: str) -> None:
+    """Segunda verificacion con un manejador NUEVO (sin cache): compara la imagen con el medio.
+    Se salta los primeros 4 KiB (sellado/MBR; los cubre la auditoria final). Activar con SONDA_VERIFY_REOPEN=1."""
+    if os.environ.get("SONDA_VERIFY_REOPEN", "0") != "1":
+        return
+    sys.stderr.write("[3.5/4] Re-verifying from the medium (fresh handle)...\n" if out_mode == "human" else "STEP:VERIFY_REOPEN\n")
+    sys.stderr.flush()
+    skip, step = 4096, 4 * 1024 * 1024
+    last_err = ""
+    for direct in (True, False):   # si NO_BUFFERING no es compatible con el puente, se reintenta con lectura normal
+        try:
+            with open_raw_device(dev, write=False, direct=direct) as rd, _ImgStreamReader(img) as fin:
+                rd.drop_cache()
+                off = 0
+                while off < total_bytes:
+                    n = min(step, total_bytes - off)
+                    ib, db = fin.read_exact(n), rd.read_at(off, n)
+                    if off == 0:
+                        ib, db = ib[skip:], db[skip:]
+                    if ib != db:
+                        k = _first_diff(ib, db)
+                        emit_err(4, f"verification_failed:reopen_off_{off + (skip if off == 0 else 0) + max(k, 0)}_of_{total_bytes}", out_mode)
+                    off += n
+            return
+        except SystemExit:
+            raise
+        except Exception as ex:
+            last_err = f"{type(ex).__name__}"
+    emit_err(4, f"verification_failed:reopen_read_error:{last_err}", out_mode)
+
+
+def _tmp_base(img: str):
+    """Directorio de temporales: SONDA_TMPDIR o junto a la imagen (nunca /tmp, que puede ser RAM)."""
+    d = os.environ.get("SONDA_TMPDIR") or os.path.dirname(os.path.abspath(img))
+    return d if os.path.isdir(d) and os.access(d, os.W_OK) else None
+
+
+def _final_audit(dev: str, hybrid: bool, dev_bytes: int, min_p3_start: int, out_mode: str, fresh_format: bool = True) -> None:
+    """Auditoria de solo lectura del estado final, con un manejador nuevo y sin cache de bloques."""
+    if os.environ.get("SONDA_FINAL_CHECK", "1") == "0":
+        return
+    sys.stderr.write("[4/4] Final read-back audit...\n" if out_mode == "human" else "STEP:FINAL_AUDIT\n")
+    sys.stderr.flush()
+    probs: list[str] = []
+    for direct in (True, False):   # lectura directa si el puente la admite; si no, lectura normal
+        try:
+            with open_raw_device(dev, write=False, direct=direct) as rd:
+                rd.drop_cache()
+                probs = audit_final_state(rd, hybrid, dev_bytes // 512, min_p3_start, compare_backup=fresh_format)
+            break
+        except Exception as ex:
+            probs = [f"audit_read_error:{type(ex).__name__}"]
+    if not probs:
+        det = subprocess.run(_iris_cmd(["--detect", "--plain", dev]), capture_output=True, text=True)
+        status = next((l.split("=", 1)[1].strip() for l in det.stdout.splitlines() if l.startswith("CHECKSUM_STATUS=")), "")
+        if status != "valid":
+            probs = [f"apa_checksum_{status or 'unknown'}"]
+    if probs:
+        emit_err(4, "final_audit_failed:" + ",".join(probs), out_mode)
+
+
 def _fix_apa_checksum(dev: str, eff_prof: str, out_mode: str) -> str:
     cmd = _iris_cmd(["--fix-checksum", "--plain", dev])
     if eff_prof in ("nexus", "definitive"):
@@ -286,7 +352,14 @@ def main() -> None:
         emit_err(3, "unknown_or_non_apa_image", out_mode)
     if profile not in ("custom", "auto") and det_prof != profile:
         emit_err(3, f"profile_mismatch:expected_{profile}_got_{det_prof}", out_mode)
-    tmp_ext = tempfile.mkdtemp(prefix="gd_ext_")
+    tmp_ext = tempfile.mkdtemp(prefix=".gd_ext_", dir=_tmp_base(img))
+    if img.lower().endswith((".xz", ".tar.gz", ".tgz", ".7z")) and not zipfile.is_zipfile(img):
+        try:
+            if shutil.disk_usage(tmp_ext).free < 2 * os.path.getsize(img):
+                shutil.rmtree(tmp_ext, ignore_errors=True)
+                emit_err(3, f"insufficient_temp_space:{os.path.dirname(os.path.abspath(img))}", out_mode)
+        except OSError:
+            pass
     try:
         if not dry_run:
             img = _extract_compressed_image(img, tmp_ext, out_mode)
@@ -372,12 +445,16 @@ def main() -> None:
             except Exception as ex:
                 sys.stderr.write(f"[UPDATE-ERR] {type(ex).__name__}: {ex}\n")
                 sys.stderr.flush()
+                if getattr(ex, "errno", None) == errno.EBUSY:
+                    emit_err(6, f"device_busy:{dev}", out_mode)
                 if "verification_failed" in str(ex):
                     emit_err(4, "verification_failed", out_mode)
                 emit_err(4, f"dd_update_or_verify_failed:{type(ex).__name__}:{ex}", out_mode)
+            _verify_reopen(img, dev, upd_bytes, out_mode)
             _refresh_linux_kernel_table(dev)
             eff_prof = det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
             csum = _fix_apa_checksum(dev, eff_prof, out_mode)
+            _final_audit(dev, True, dev_bytes, 0, out_mode, fresh_format=False)
             if out_mode == "json":
                 emit_json_ok(
                     action="update-sys",
@@ -444,10 +521,14 @@ def main() -> None:
         except SystemExit:
             raise
         except Exception as ex:
+            if getattr(ex, "errno", None) == errno.EBUSY:
+                emit_err(6, f"device_busy:{dev}", out_mode)
             emit_err(4, f"dd_write_failed:{ex}", out_mode)
+        _verify_reopen(img, dev, img_bytes, out_mode)
         _refresh_linux_kernel_table(dev)
         eff_prof = det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
         csum = _fix_apa_checksum(dev, eff_prof, out_mode)
+        _final_audit(dev, not arch_type.startswith("PURE_APA_NATIVE"), dev_bytes, img_bytes // 512, out_mode)
         if arch_type.startswith("PURE_APA_NATIVE"):
             if out_mode == "json":
                 emit_json_ok(

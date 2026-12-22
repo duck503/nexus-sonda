@@ -10,7 +10,7 @@ Solo son oficiales los ficheros adjuntos a una **Release** de este repositorio y
 Verify before running / Verifica antes de ejecutar:
 
 - Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`
-- Windows (PowerShell): `Get-FileHash .\nexus-sonda.exe -Algorithm SHA256` and compare with `SHA256SUMS.txt`.
+- Windows (PowerShell): `Get-FileHash .\nexus-sonda.exe, .\nexus-sonda-cli.exe -Algorithm SHA256` and compare with `SHA256SUMS.txt`.
 
 ## What the tool does and does not do / Alcance
 

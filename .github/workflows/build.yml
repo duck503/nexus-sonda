@@ -1,0 +1,252 @@
+# Official build of nexus-sonda release binaries.
+#
+# Release binaries are built here, on GitHub-hosted runners, from a tag of this public repository,
+# so that anyone can see exactly which commit and which steps produced them. Code signing
+# (SignPath Foundation) will be added as one extra job between "build-windows" and
+# "package-windows" once the project is approved; see docs/RELEASING.md.
+#
+# - Pull requests and pushes to "windows" or tags "v*" run the tests.
+# - Pushes to "windows", tags "v*" (and manual runs) also build the Windows executables and Linux AppImages.
+# - Only tags create a DRAFT release. A human reviews it and publishes it by hand.
+
+name: build
+
+on:
+  push:
+    branches: [windows]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+# Nothing is allowed by default; each job asks only for what it needs.
+permissions: {}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The exact Python used for the hardware-tested builds.
+  PYTHON_VERSION: "3.12.8"
+
+defaults:
+  run:
+    working-directory: Nexus-Sonda
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pinned test dependencies
+        run: python -m pip install --require-hashes --no-deps -r packaging/requirements-test.txt
+      - name: Run the automated tests
+        run: python -m pytest -q tests
+
+  build-windows:
+    name: build Windows executables (unsigned)
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/windows' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: The tag must match the VERSION file
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          ver="$(cut -d'|' -f1 VERSION | tr -d '[:space:]')"
+          if [ "v${ver}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION (v${ver})"
+            exit 1
+          fi
+      - name: Install pinned build dependencies
+        run: python -m pip install --require-hashes --no-deps -r packaging/windows/requirements-build.txt
+      - name: Build the executables
+        run: python -m PyInstaller --clean --noconfirm packaging/windows/nexus-sonda.spec
+      - name: Check the embedded metadata and smoke-test the console build
+        shell: pwsh
+        run: |
+          $ver = ((Get-Content VERSION -Raw).Split('|')[0]).Trim()
+          foreach ($n in 'nexus-sonda.exe', 'nexus-sonda-cli.exe') {
+            if (-not (Test-Path "dist\$n")) { throw "missing dist\$n" }
+            $vi = (Get-Item "dist\$n").VersionInfo
+            if ($vi.ProductName -ne 'nexus-sonda') { throw "$n ProductName='$($vi.ProductName)'" }
+            if ($vi.ProductVersion -ne $ver) { throw "$n ProductVersion='$($vi.ProductVersion)', expected '$ver'" }
+            "$n  ProductName=$($vi.ProductName)  ProductVersion=$($vi.ProductVersion)  FileVersion=$($vi.FileVersion)"
+          }
+          $out = (& .\dist\nexus-sonda-cli.exe --version) -join ' '
+          if ($LASTEXITCODE -ne 0) { throw "--version exited with $LASTEXITCODE" }
+          if ($out -notmatch [regex]::Escape($ver)) { throw "--version printed '$out', expected '$ver'" }
+          "--version: $out"
+      - name: SHA-256 of the unsigned executables (for the log)
+        shell: pwsh
+        run: |
+          Get-FileHash dist\nexus-sonda.exe, dist\nexus-sonda-cli.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
+      - name: Upload the unsigned executables
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-unsigned
+          path: |
+            Nexus-Sonda/dist/nexus-sonda.exe
+            Nexus-Sonda/dist/nexus-sonda-cli.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  # SIGNING GOES HERE (after SignPath Foundation approves the project): a job "sign-windows" that
+  # downloads "windows-unsigned", submits it to SignPath and uploads "windows-signed". Then change
+  # the download below from "windows-unsigned" to "windows-signed". See docs/RELEASING.md.
+
+  package-windows:
+    name: package the Windows zip
+    needs: build-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-unsigned
+          path: Nexus-Sonda/stage
+      - name: Assemble the zip
+        run: |
+          ver="$(cut -d'|' -f1 VERSION | tr -d '[:space:]')"
+          mkdir -p out
+          cp LICENSE stage/
+          if [ -d share/licenses ]; then cp share/licenses/* stage/; fi
+          if [ -f PORTADA.md ]; then cp PORTADA.md stage/README.md; fi
+          (cd stage && zip -r -X "../out/Nexus-Sonda-v${ver}-windows-x86_64.zip" .)
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: Nexus-Sonda/out/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  package-diagnostics:
+    name: package the Windows diagnostics kit
+    needs: build-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-unsigned
+          path: Nexus-Sonda/dist
+      - name: Build diagnostics zip
+        run: |
+          mkdir -p out
+          bash packaging/windows/make-diagnostics-zip.sh dist out
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-diagnostics
+          path: Nexus-Sonda/out/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  build-appimage:
+    name: build AppImage (${{ matrix.mode }})
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/windows' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [system, portable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag must match the VERSION file
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          ver="$(cut -d'|' -f1 VERSION | tr -d '[:space:]')"
+          if [ "v${ver}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION (v${ver})"
+            exit 1
+          fi
+      - name: Build the AppImage
+        env:
+          MODE: ${{ matrix.mode }}
+        run: bash packaging/linux/build-appimage.sh "$MODE"
+      - name: Smoke test (--version must print the VERSION)
+        run: |
+          ver="$(cut -d'|' -f1 VERSION | tr -d '[:space:]')"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          images=(dist/*.AppImage)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::expected exactly one AppImage in dist/"; exit 1; }
+          out="$("./${images[0]}" --version)"
+          echo "$out"
+          case "$out" in *"$ver"*) ;; *) echo "::error::--version did not print $ver"; exit 1 ;; esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-${{ matrix.mode }}
+          path: Nexus-Sonda/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: draft release
+    needs: [package-windows, package-diagnostics, build-appimage]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create the draft release
+      id-token: write       # build provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+      - name: SHA256SUMS.txt
+        working-directory: assets
+        run: |
+          find . -maxdepth 1 -type f -printf '%f\n' | sort | xargs sha256sum > "$RUNNER_TEMP/sums.txt"
+          mv "$RUNNER_TEMP/sums.txt" SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/*
+      - name: Create the DRAFT release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" assets/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "$TAG" \
+            --notes "Draft created by CI. Write the release notes, check SHA256SUMS.txt and publish by hand."
+

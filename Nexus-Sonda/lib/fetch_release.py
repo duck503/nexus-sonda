@@ -47,6 +47,7 @@ def fetch_latest_asset(repo: str, suffixes: list[str], dest_dir: str, keyword: s
     with urllib.request.urlopen(req, timeout=30) as resp, open(part, "wb") as fout:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
+        pend = 0
         last_pct = -1
         while True:
             chunk = resp.read(1024 * 1024)
@@ -54,6 +55,15 @@ def fetch_latest_asset(repo: str, suffixes: list[str], dest_dir: str, keyword: s
                 break
             fout.write(chunk)
             done += len(chunk)
+            pend += len(chunk)
+            if pend >= 64 * 1024 * 1024:   # acota las paginas sucias durante la descarga
+                fout.flush()
+                os.fsync(fout.fileno())
+                try:
+                    os.posix_fadvise(fout.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                except (AttributeError, OSError):
+                    pass
+                pend = 0
             if total > 0:
                 pct = int(done * 100 / total)
                 if pct != last_pct:

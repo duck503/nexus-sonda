@@ -3,16 +3,56 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ·
 Versioning: [Semantic Versioning](https://semver.org/) (pre-releases: `-alpha.N` → `-beta.N` → `-rc.N`).
 
+## [Unreleased]
+
+### Changed
+
+- **Portable AppImage: Tk is now the real Xft build.** The rc2 Portable AppImage shipped Tk `noxft` (the build recipe's `tk=*=*xft*` glob also matched `noxft`), so on systems using it the GUI fell back to X core fonts and did not render the interface icons. The Portable AppImage now bundles Tk 8.6.13 `xft`.
+- Removed 41 unused interface strings from the three language files (no code referenced them).
+- `--help` now lists `--bench-mib` (it was documented in `docs/CLI.md` only).
+- `--diag` now redacts user names in paths (`/media/<user>/...`, `/home/<user>/...`, `/Users/<user>/...`, and `SONDA_TMPDIR`) so a report can be pasted into an issue without leaking the account name. Still read-only and without serial numbers. Test: `tests/test_diag_privacy.py`.
+- Extraction of `.xz`/`.tar.gz`/`.7z` images uses a temporary directory next to the source image (override with `SONDA_TMPDIR`) instead of the system temp directory (which may be RAM), checks free space (`insufficient_temp_space`) and calls `fsync` every 64 MiB.
+- Downloads to the image cache call `fsync`/`fadvise` every 64 MiB so dirty pages stay bounded on slow adapters.
+
+### Fixed
+
+- **Windows: `--detect` printed nothing when the output of `nexus-sonda.exe` was redirected.** In the frozen executable it ran in a child process that does not inherit the redirection; it now runs in the same process, like the flash actions (output and exit codes unchanged; Linux unaffected).
+- Windows executables no longer embed stale `__pycache__` files from the build machine (they carried absolute build paths).
+- **exFAT formatter: wrong directory-entry checksum in ~7-9 % of formats.** The 16-bit rotating checksum (and the name hash) kept the carry above bit 15 between steps instead of truncating to 16 bits as the exFAT specification requires. Depending on the format timestamp, one folder record of the new volume got a wrong checksum, so `fsck.exfat` exited `4` ("the checksum of a file is wrong") and the OS could refuse or repair that folder. Found on a USB SSD where freshly flashed media failed `fsck.exfat` intermittently; reproduced offline with `fsck.exfat` 1.2.2 and fixed. Regression test: `tests/test_exfat_checksum.py`. Media flashed with earlier builds may carry the defect; reflashing (not `--update-sys`, which keeps the data partition) removes it.
+- `--diag` reports `no_media_or_zero_size` instead of an empty benchmark when the device has no media (empty card reader).
+- `--diag` on Windows: the adapter query now sends a full 12-byte `STORAGE_PROPERTY_QUERY` and reports `open_failed:<winerr>` / `ioctl_failed:<winerr>` instead of an empty `adapter` block (it returned `{}` on all four test adapters).
+- Final audit: the exFAT primary-vs-backup boot region comparison ignores VolumeFlags and PercentInUse (the same fields the boot checksum excludes), which Windows updates when it mounts the new volume. Found on Windows hardware: the audit reported `exfat_backup_mismatch` on a flash that had written and verified correctly. A real difference in any other byte is still detected.
+
+### Added
+
+- **Official builds on GitHub Actions** (`.github/workflows/build.yml`): tests on Linux and Windows, the Windows executables and both AppImages are built on GitHub-hosted runners with pinned actions, hash-pinned Python dependencies and SHA-256-checked packaging tools. Releases are created as drafts, with `SHA256SUMS.txt` and a build-provenance attestation.
+- Windows executables carry a version resource (`ProductName` `nexus-sonda`, `ProductVersion` from `VERSION`).
+- `packaging/linux/build-appimage.sh` and `packaging/linux/portable-python.lock`: non-interactive, reproducible AppImage build (the lock reproduces the Python/Tk packages of the rc2 Portable AppImage).
+- `docs/CODE_SIGNING_POLICY.md` and `docs/RELEASING.md`.
+- **`nexus-sonda-cli.exe`** (Windows): the same program built as a console application, for terminals and scripts. `nexus-sonda.exe` stays the windowed (GUI) build, which prints nothing to a terminal unless its output is redirected. Both are listed in `SHA256SUMS.txt`.
+- **`IO_EVENT:slow_chunk`**: when one 8 MiB window of the write loop takes 1 s or more, the time is split into source read, hash and device write (plus the slowest single device call). Added after multi-second pauses seen during writes on a USB SSD showed no slow `WriteFile`/flush call.
+- **`IO_EVENT:` diagnostics (Windows)**: every retried transient I/O error and every read/write/flush that takes 1 s or longer is reported on stderr (at most 40 lines per run). Silent on a healthy run. Added to find the cause of multi-second pauses seen on one USB SSD.
+- **`SONDA_XFER_KIB`** (Windows, experimental, default unchanged at 64): KiB per `WriteFile`, 16-512. The four tested adapters all report a 512 KiB maximum transfer; the knob exists to measure whether larger writes help fast SSD/HDD bridges. Not a recommendation: large writes were the original cause of bridge disconnects.
+- **`--diag DEVICE`**: read-only diagnostic report (JSON; no serial numbers) with platform, drive info, relevant settings, a bounded read benchmark (MB/s, worst 4 MiB latency) and, on Windows, the adapter's maximum transfer length. Meant to be attached to hardware reports. `--bench-mib N` sets the sample (1-512, default 64). `--out FILE` also writes the report as UTF-8 directly (avoids shell redirection quirks on Windows).
+- **`SONDA_VERIFY_REOPEN=1`** (opt-in, default off): after writing, compares image and medium again through a brand-new handle (direct, uncached read on Windows; falls back to a normal read if the bridge rejects it). Mismatch exits `4` (`verification_failed:reopen_off_X_of_T`). Emits `STEP:VERIFY_REOPEN`.
+- Windows: the final audit reads through an unbuffered handle when the adapter allows it, so it sees the medium and not the OS cache.
+- Writes reuse a single buffer (no per-chunk allocations), keeping memory flat on large images.
+
+- **Final read-back audit** after every flash and update (`STEP:FINAL_AUDIT`): a fresh read-only handle, with the block cache invalidated on Linux, re-reads the MBR entry of partition 3 and the exFAT boot region (primary vs backup copy, boot checksum, volume length) and confirms that the APA checksum is valid. A failure exits with code `4` (`final_audit_failed`). Disable with `SONDA_FINAL_CHECK=0`.
+- Linux: the target block device is opened with `O_EXCL`, so a mounted or claimed device fails with exit `6` (`device_busy`) instead of being written under a live filesystem, and automounters cannot grab it during the write.
+
 ## [0.5.0-rc2]
 
 ### Fixed
 
+- **Codename restored:** `VERSION` carries `| Iris Tribute` again, so the window title shows version and codename.
 - **Windows: downloaded Nexus `.zip` stayed in the cache.** The archive was deleted while still open (Windows cannot delete open files); it is now deleted after being closed.
 - **Cache picker opened blank:** the selection variable was garbage-collected; the picker now shows the preselected entry.
-- **Windows UI size:** every size (Small/Medium/Large) rendered one step larger than on Linux. A new `UI_ADJUST` setting (`auto`, default `0.87` on Windows, `1.0` elsewhere) compensates it; it can be tuned in `settings.conf`.
+- **Windows UI size:** every size (Small/Medium/Large) rendered one step larger than on Linux. Windows now uses a shifted scale (Small = smaller than before, Medium = the previous Small, Large = the previous Medium, window sizes included). `UI_ADJUST` remains as an optional fine-tuning knob (default `1.0`).
+- **Official-repository link of the Nexus card did nothing** (the card id did not match the URL key); it now opens the Nexus repository.
 - **Update (`--update-sys`) failing with exit `4` near 80 %** when the image is shorter than the system region: progress stalled and verification failed late. The image length is now checked up front and the verifier reports the exact failing offset (`off_<n>_of_<total>`, `head_off_<n>`, `tail_off_<n>`, `short_read_off_<n>`); a truncated source stream reports `image_truncated:wrote_<x>_of_<y>`.
 - **Translations:** `GUI_UPD_DL_DONE` was a multi-line value that the line-based loader truncated in all three languages; seven keys used by the GUI (`GUI_CANCEL`, `GUI_EXT_PICK_NEXUS`, `GUI_EXT_PSXCORE_{T,D,B,EXISTS,DONE}`) were missing from `en/es/pt.lang`.
-- **Hard-coded in the GUI:** ~70 dialog titles, messages, buttons and status lines (update/flash confirmations, cache dialog, download status, error mapping, trash cleaner, dependency check, sudo/confirm dialogs) now go through `tr()` with English defaults and `en/es/pt` entries. `tr()` now expands `\n` escapes itself. Drive tags are language-neutral internal markers (`[FREE]`, `[OS PROTECTED]`) defined once in `gui/config.py`.
+- **Hard-coded Spanish in the GUI:** ~70 dialog titles, messages, buttons and status lines (update/flash confirmations, cache dialog, download status, error mapping, trash cleaner, dependency check, sudo/confirm dialogs) now go through `tr()` with English defaults and `en/es/pt` entries. `tr()` now expands `\n` escapes itself. Drive tags are language-neutral internal markers (`[FREE]`, `[OS PROTECTED]`) defined once in `gui/config.py`.
 - **Code duplication:** one `make_pill_btn` (was defined three times), one NEXUS-volume lookup (was duplicated in `tab_extras.py`), one zip-member selector in `dtr.py`.
 
 ### Added
@@ -24,6 +64,7 @@ Versioning: [Semantic Versioning](https://semver.org/) (pre-releases: `-alpha.N`
 
 ### Security
 
+- **Update check and self-update now verify TLS certificates** (certifi bundle, system store as fallback). Previously certificate verification was disabled for these requests.
 - `packaging/windows/build-from-linux.sh` verifies the Python installer SHA-256 (`PY_SHA256`, or explicit `ALLOW_UNPINNED=1`).
 - Fixed `share/profiles/hooks/nexus_psxcore.py` (`uuid4` was undefined); the current engine does not execute `post_hook`.
 

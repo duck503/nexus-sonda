@@ -9,11 +9,19 @@ import json
 import os
 import subprocess
 import sys
+import time
+
+try:
+    from ssr.rawdev import _io_event
+except Exception:          # dtr tambien se usa suelto
+    def _io_event(msg):
+        pass
 
 __all__ = ["write_stream", "verify_written", "check_update_geometry", "inspect_single_zip_member", "ImgStreamReader", "extract_compressed_image"]
 
 WRITE_CHUNK = 8 * 1024 * 1024   # 8 MiB window
 VERIFY_CHUNK = 4 * 1024 * 1024  # 4 MiB window
+SYNC_WINDOW = 64 * 1024 * 1024  # fsync cada 64 MiB al extraer/escribir temporales
 FAST_HEAD = 64 * 1024 * 1024    # First 64 MiB (MBR, APA, OSD, system)
 FAST_TAIL = 16 * 1024 * 1024    # Last 16 MiB (fake capacity detection)
 
@@ -234,6 +242,16 @@ class ImgStreamReader:
             rem -= len(b)
         return b"".join(chunks)
 
+    def readinto_exact(self, mv) -> int:
+        """Rellena el buffer mv (sin crear copias); devuelve los bytes leidos (< len(mv) solo al final)."""
+        got, n = 0, len(mv)
+        while got < n:
+            r = self._f.readinto(mv[got:])
+            if not r:
+                break
+            got += r
+        return got
+
     def read_at(self, offset: int, size: int) -> bytes:
         if self.seekable:
             self._f.seek(offset)
@@ -274,11 +292,20 @@ def extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str = "human
             raise RuntimeError("iris_detect_failed")
         return files[0]
     def stream_copy(fobj, out_file: Path) -> str:
+        pending = 0
         with open(out_file, "wb") as dst:
             while True:
                 chunk = fobj.read(4 * 1024 * 1024)
                 if not chunk: break
                 dst.write(chunk)
+                pending += len(chunk)
+                if pending >= SYNC_WINDOW:   # acota las paginas sucias (escritorio fluido con adaptadores lentos)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+                    _advise_dontneed(dst.fileno(), 0, 0)
+                    pending = 0
+            dst.flush()
+            os.fsync(dst.fileno())
         return str(out_file)
     dst_dir = Path(tmp_dir)
     if low.endswith((".img.xz", ".xz")):
@@ -313,16 +340,31 @@ def stream_write_and_hash(img_path: str, raw_dev, total_bytes: int, out_mode: st
     written = 0
     last_pct = -1
     raw_dev.seek(0)
+    buf = bytearray(WRITE_CHUNK)   # un unico buffer reutilizado (sin bytes nuevos por trozo)
+    mvb = memoryview(buf)
     with ImgStreamReader(img_path) as fin:
         while written < total_bytes:
             to_read = min(WRITE_CHUNK, total_bytes - written)
-            chunk = fin.read_exact(to_read)
-            if not chunk:
+            t_a = time.perf_counter()
+            got = fin.readinto_exact(mvb[:to_read])
+            if not got:
                 break
-            h.update(chunk)
-            if len(chunk) % 512 != 0:
-                chunk = chunk + (b"\x00" * (512 - (len(chunk) % 512)))
+            t_b = time.perf_counter()
+            h.update(mvb[:got])
+            t_c = time.perf_counter()
+            if got % 512 != 0:
+                pad = 512 - (got % 512)
+                buf[got:got + pad] = bytes(pad)
+                got += pad
+            chunk = mvb[:got]
+            if hasattr(raw_dev, "last_call_max"):
+                raw_dev.last_call_max = 0.0
             raw_dev.write_aligned(chunk)
+            t_d = time.perf_counter()
+            if t_d - t_a >= 1.0:     # tramo de 8 MiB lento: indica en que parte se fue el tiempo
+                _io_event(f"slow_chunk:off_mib={written // (1024 * 1024)}:total={t_d - t_a:.1f}s:"
+                          f"src_read={t_b - t_a:.1f}s:hash={t_c - t_b:.1f}s:write={t_d - t_c:.1f}s:"
+                          f"slowest_call={getattr(raw_dev, 'last_call_max', 0.0):.2f}s")
             written += len(chunk)
             pct = int((written * 100) / total_bytes) if total_bytes > 0 else 100
             if pct != last_pct:
