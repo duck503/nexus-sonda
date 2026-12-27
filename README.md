@@ -140,7 +140,7 @@ Details per release: [CHANGELOG.md](Nexus-Sonda/CHANGELOG.md).
 
 ### Special Thanks
 
-- **[dnunezx](https://github.com/dnunezx)** — Creator of **[PSBBN Nexus](https://github.com/Project-KOVA/psbbn-Nexus)** and **[Orbit LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)**, for official project endorsement and the Nexus system architecture.
+- **[dnunezx](https://github.com/dnunezx)** — Creator of **[PSBBN Nexus](https://github.com/Project-KOVA/psbbn-Nexus)** and **[Orbit LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)**, for the Nexus system architecture and for kindly welcoming this independent tool
 - **[ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames)** — PS2 scene coverage and news reports that sparked the initial inspiration for this tool, and were the starting point for making it cross-platform
 
 ### Ecosystem & Core Foundations
