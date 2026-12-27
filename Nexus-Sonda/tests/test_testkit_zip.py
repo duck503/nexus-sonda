@@ -31,7 +31,12 @@ def test_the_zip_has_exactly_the_expected_files_and_no_executables():
     assert not [n for n in names if n.lower().endswith((".exe", ".dll"))]
 
 
+def _lf(data):
+    # Windows checkouts may turn LF into CRLF (git autocrlf); the zip is built from the LF files. Content must match.
+    return data.replace(b"\r\n", b"\n")
+
+
 def test_every_file_in_the_zip_is_identical_to_its_source():
     with zipfile.ZipFile(ZIP) as z:
-        stale = [name for name, src in MEMBERS.items() if z.read(name) != src.read_bytes()]
+        stale = [name for name, src in MEMBERS.items() if _lf(z.read(name)) != _lf(src.read_bytes())]
     assert not stale, f"out of date: {stale}: {HINT}"

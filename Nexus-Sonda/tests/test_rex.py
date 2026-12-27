@@ -449,6 +449,7 @@ def test_without_a_terminal_a_source_is_required(monkeypatch):
         rx.run([])
 
 
+@needs_posix
 def test_a_source_without_a_valid_mbr_gives_a_clear_error(tmp_path):
     junk = tmp_path / "junk.img"
     junk.write_bytes(os.urandom(4096))
