@@ -10,6 +10,11 @@ from ssr.rawdev import PosixRawDevice            # noqa: E402
 from ssr.exfat import format_exfat_partition      # noqa: E402
 from ssr.audit import audit_final_state           # noqa: E402
 
+# This module builds and audits disk images through PosixRawDevice (POSIX-only: os.open without O_BINARY, fsync of
+# 256 MiB images, os.geteuid). On Windows the program uses Win32RawDevice, covered by test_rawdev_win32_sim.py and real
+# hardware, so these tests only run on Linux and macOS.
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="PosixRawDevice-based tests are POSIX-only")
+
 DISK = 256 * 1024 * 1024
 SECT = DISK // 512
 P3_START = 20480

@@ -100,6 +100,7 @@ lib/ssr/    rawdev, mbr, exfat, disks, platform_{posix,win}   MIT raw-I/O & safe
 share/      lang/{en,es,pt}.lang  profiles/  icons/           localization and distribution profiles
 docs/       CLI.md  DEVELOPERS.md  WINDOWS.md                 documentation
 tests/      pytest suite, Win32 simulation                    hardware-free tests
+devkit/     rex.py                                            integrator tool: trim an APA+exFAT image (Linux)
 testkit/    windows/ guided hardware-test kit                 for Windows testers (see docs/TESTING.md)
 ```
 

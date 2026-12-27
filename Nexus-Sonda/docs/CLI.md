@@ -41,7 +41,7 @@ Aliases kept for compatibility: `--flash`, `--flash-nexus`, `--flash-custom` →
 | `--img <file>` | flash, update | Source image: `.img`, `.img.xz`, `.zip`, `.tar.gz`, `.7z` (exactly one image per archive) |
 | `--dev <device>` | all writes | **Whole disk** (`/dev/sdX`, `/dev/nvme0n1`, `\\.\PhysicalDriveN`). Partitions are rejected |
 | `--profile <p>` | flash, update, fix | `auto` (default) · `nexus` · `definitive` · `custom` |
-| `--tpl <file>` | `--profile custom` | exFAT directory template (`.json` or `.bin`) |
+| `--tpl <file>` | `--profile custom` | exFAT directory template (`.json` or `.bin`); takes precedence over the folders of an integrated image |
 | `--verify <mode>` | flash, update | `strict` (default, full SHA-256 read-back) · `fast` (head + tail windows) |
 | `--dry-run` | all | Validate everything, write nothing |
 | `--confirm` | all writes | Required in non-interactive mode; without it the tool exits `2` |
@@ -70,8 +70,10 @@ PS> .\nexus-sonda-cli.exe --detect .\sample.img.xz
 > `nexus-sonda.exe` is the windowed (GUI) build: started from a terminal it prints nothing unless its output is redirected. `nexus-sonda-cli.exe` is the same program attached to the console; use it for interactive work and scripts.
 
 `--detect`/`--inspect` report `architecture` (`HYBRID_APA_EXFAT` or `PURE_APA_NATIVE`), `profile`, and, for hybrid images,
-`part3_present`, `part3_has_data`, `part3_label`. Scripts should **warn or back up user files** when `part3_has_data` is true
-before running `--flash-clean`, which formats Partition 3.
+`part3_present`, `part3_has_data`, `part3_has_folders`, `part3_label`. Scripts should **warn or back up user files** when `part3_has_data` is true
+before running `--flash-clean`, which formats Partition 3. `part3_has_folders` (added in 0.5.0-rc3) is true when the exFAT index contains at least one
+folder (the volume label, loose files and hidden/system folders do not count): it is the signal that an image brings its own folder layout. Inside compressed images (`.zip`, `.xz`, `.7z`, `.tar.gz`) Iris only sees the first sector (enough to tell pure APA from hybrid), so these fields stay false;
+the GUI decompresses hybrid archives to a temporary file and runs Iris again on the extracted `.img`.
 
 ### Step 2 — Dry run (zero writes)
 
@@ -121,8 +123,10 @@ Progress goes to **stderr**, the single final object to **stdout** (see the [Dev
 ```json
 {"schema_version": 2, "status": "ok", "action": "flash-clean", "profile": "nexus",
  "device": "/dev/sdX", "part3": "/dev/sdX3", "checksum": "…", "verify_mode": "strict",
- "image_sha256": "…64 hex…", "disk_sha256": "…64 hex…"}
+ "image_sha256": "…64 hex…", "disk_sha256": "…64 hex…", "folders_source": "profile"}
 ```
+
+`folders_source` (added in 0.5.0-rc3) tells where the exFAT folder layout came from: `template` (`--tpl`), `image` (an integrated image whose own exFAT already contains folders) or `profile` (the built-in layout). An integrated image is an APA image whose MBR places Partition 3 inside the image; its folders and sub-folders (not its files) are read from the verified written copy, before the volume is re-created at full size.
 
 ```json
 {"schema_version": 2, "status": "error", "code": 3,

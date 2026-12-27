@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+import sys
 from pathlib import Path
 try:
     import certifi
@@ -8,6 +9,12 @@ except Exception:
     _CERT_DATAS = []
 
 ROOT = Path(SPECPATH).resolve().parent.parent
+
+# Windows version resource (ProductName / ProductVersion), generated from VERSION so the
+# metadata always matches the release. Required by code-signing policies.
+sys.path.insert(0, str(Path(SPECPATH).resolve()))
+from make_version_info import write_version_files
+VERSION_GUI, VERSION_CLI = write_version_files(ROOT / "VERSION", ROOT / "build")
 ico_path = ROOT / "share" / "icons" / "nexus-sonda.ico"
 png_path = ROOT / "share" / "icons" / "nexus-sonda-icon.png"
 
@@ -87,6 +94,7 @@ exe = EXE(
     console=False,
     uac_admin=True,
     icon=str(ico_path) if ico_path.is_file() else None,
+    version=str(VERSION_GUI),
 )
 
 # Console build for terminals (PowerShell/cmd): same code, but its output is
@@ -106,4 +114,5 @@ exe_cli = EXE(
     console=True,
     uac_admin=True,
     icon=str(ico_path) if ico_path.is_file() else None,
+    version=str(VERSION_CLI),
 )

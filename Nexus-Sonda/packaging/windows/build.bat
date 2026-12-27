@@ -1,8 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0..\.."
-echo [1/3] Installing build dependencies...
-python -m pip install --upgrade pip pyinstaller pillow
+echo [1/3] Installing pinned build dependencies (local test build, not an official release)...
+python -m pip install --require-hashes --no-deps -r packaging\windows\requirements-build.txt
 echo [2/3] Building nexus-sonda.exe (UAC Admin enabled)...
 python -m PyInstaller --clean --noconfirm packaging\windows\nexus-sonda.spec
 if errorlevel 1 (

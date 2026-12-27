@@ -1,15 +1,15 @@
-# probar_windows.ps1 - prueba de flasheo con medicion y paquete de resultados (Windows 10/11)
+# probar_windows.ps1 - flash test with measurements and a results package (Windows 10/11)
 #
-# Hace en una sola ventana lo que en Linux hacen los pasos 01, 02 y 03:
-#   --diag (solo lectura) -> monitores (memoria y disco) -> flasheo con hora en cada linea
-#   -> auditoria (--detect) -> resumen -> zip con todo.
+# In one window it does what the Linux kit does in its option 1:
+#   --diag (read-only) -> monitors (memory and disk) -> flash with a timestamp on every line
+#   -> audit (--detect) -> summary -> zip with everything.
 #
-#   Modo tester:  powershell -ExecutionPolicy Bypass -File .\probar_windows.ps1 -Simple
-#   Modo metodo:  powershell -ExecutionPolicy Bypass -File .\probar_windows.ps1
+#   Tester mode:  powershell -ExecutionPolicy Bypass -File .\probar_windows.ps1 -Simple
+#   Method mode:  powershell -ExecutionPolicy Bypass -File .\probar_windows.ps1
 #
-# BORRA TODO EL DISCO ELEGIDO. Solo medios de prueba. Solo discos USB o SD.
-# Deja nexus-sonda.exe (o la carpeta bin\ del proyecto) junto a este script.
-# El texto va sin acentos a proposito: PowerShell 5.1 lee mal los .ps1 sin BOM.
+# IT ERASES THE WHOLE DISK YOU CHOOSE. Test media only. Only USB or SD disks are offered.
+# Keep nexus-sonda.exe (or the project's bin\ folder) next to this script.
+# The text is plain ASCII on purpose: PowerShell 5.1 misreads .ps1 files that are UTF-8 without a BOM.
 
 param(
     [switch]$Simple,
@@ -20,10 +20,10 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
-# ---- necesita administrador: se reabre solo con permiso de UAC
+# ---- needs Administrator: it relaunches itself with a UAC prompt
 $wid = [Security.Principal.WindowsIdentity]::GetCurrent()
-$esAdmin = (New-Object Security.Principal.WindowsPrincipal($wid)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $esAdmin) {
+$isAdmin = (New-Object Security.Principal.WindowsPrincipal($wid)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
     $a = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     if ($Simple) { $a += " -Simple" }
     if ($Img)    { $a += " -Img `"$Img`"" }
@@ -32,7 +32,7 @@ if (-not $esAdmin) {
     exit
 }
 
-# ---- lanzador que lee \r y \n, pone hora a cada linea y guarda el log (sin BOM)
+# ---- launcher that reads \r and \n, timestamps every line and saves the log (no BOM)
 Add-Type -Language CSharp -TypeDefinition @"
 using System;
 using System.Diagnostics;
@@ -84,13 +84,13 @@ public static class SondaRun {
         sw.Stop();
         int rc = p.ExitCode;
         string fin = String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                   "FIN exit={0} total={1:0.0}s", rc, sw.Elapsed.TotalSeconds);
+                                   "END exit={0} total={1:0.0}s", rc, sw.Elapsed.TotalSeconds);
         lock (L) { W.WriteLine(fin); Console.WriteLine(fin); W.Dispose(); }
         return rc;
     }
 }
-// Ejecuta una herramienta y devuelve su salida (stdout + stderr). Sirve para el exe de ventana,
-// cuya salida no se captura con "& exe 2>&1 |" en PowerShell.
+// Runs a tool and returns its output (stdout + stderr). It works with the windowed exe, whose output
+// is not captured by "& exe 2>&1 |" in PowerShell.
 public static class SondaCap {
     public static int LastRc;
     public static string Run(string exe, string args) {
@@ -121,7 +121,7 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 $job = $null
 
 try {
-    # ---- herramienta: nexus-sonda.exe, o python + bin\nexus-sonda.py
+    # ---- tool: nexus-sonda.exe, or python + bin\nexus-sonda.py
     $toolExe = $null
     $toolPre = @()
     if ($Exe) {
@@ -131,11 +131,11 @@ try {
     } elseif (Test-Path -LiteralPath ".\bin\nexus-sonda.py") {
         $py = Get-Command python -ErrorAction SilentlyContinue
         if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
-        if (-not $py) { throw "Hay bin\nexus-sonda.py pero no encuentro Python." }
+        if (-not $py) { throw "bin\nexus-sonda.py is here but I cannot find Python." }
         $toolExe = $py.Source
         $toolPre = @("-u", (Resolve-Path ".\bin\nexus-sonda.py").Path)
     } else {
-        throw "No encuentro nexus-sonda.exe junto a este script (ni bin\nexus-sonda.py)."
+        throw "Cannot find nexus-sonda.exe next to this script (nor bin\nexus-sonda.py)."
     }
     function Q([string]$s) { '"' + $s + '"' }
     function RunTool([string[]]$a) {
@@ -145,86 +145,86 @@ try {
         return @{ Out = $out.TrimEnd(); Rc = [SondaCap]::LastRc }
     }
 
-    # ---- imagen
+    # ---- image
     if (-not $Img) {
         if (Test-Path -LiteralPath ".\test.img") { $Img = ".\test.img" }
-        else { $Img = Read-Host "Ruta de la imagen a flashear" }
+        else { $Img = Read-Host "Path of the image to flash" }
     }
-    if (-not (Test-Path -LiteralPath $Img)) { throw "No encuentro la imagen: $Img" }
+    if (-not (Test-Path -LiteralPath $Img)) { throw "Cannot find the image: $Img" }
     $Img = (Resolve-Path -LiteralPath $Img).Path
 
-    # ---- discos candidatos: solo USB o SD, nunca el del sistema
+    # ---- candidate disks: USB or SD only, never the system disk
     Write-Host ""
     $cands = @(Get-Disk | Where-Object { ($_.BusType -eq 'USB' -or $_.BusType -eq 'SD') -and -not $_.IsSystem -and -not $_.IsBoot })
-    if ($cands.Count -eq 0) { throw "No veo ningun disco USB o SD (los discos internos y el del sistema no se ofrecen)." }
+    if ($cands.Count -eq 0) { throw "I see no USB or SD disk (internal disks and the system disk are never offered)." }
     $cands | Format-Table Number, FriendlyName, @{n = 'GB'; e = { [math]::Round($_.Size / 1GB, 1) } }, BusType, PartitionStyle -AutoSize | Out-Host
-    $n = [int](Read-Host "Numero (columna Number) del disco de PRUEBA que se va a BORRAR")
+    $n = [int](Read-Host "Number (the Number column) of the TEST disk that will be ERASED")
     $disk = $cands | Where-Object { $_.Number -eq $n }
-    if (-not $disk) { throw "El disco $n no esta en la lista de arriba." }
+    if (-not $disk) { throw "Disk $n is not in the list above." }
 
-    # ---- configuracion
-    $adaptador = Read-Host "Adaptador o lector (modelo o descripcion, opcional; no escribas numeros de serie)"
+    # ---- configuration
+    $adapter = Read-Host "Adapter or reader (model or description, optional; do not type serial numbers)"
     if ($Simple) {
         $cfg = "TEST"
     } else {
-        Write-Host "Configuracion:  1) HDD   2) SSD   3) SD-A   4) SD-B   5) otra"
-        switch (Read-Host "Numero [1-5]") {
-            "1" { $cfg = "HDD" } "2" { $cfg = "SSD" } "3" { $cfg = "SD-A" } "4" { $cfg = "SD-B" }
-            "5" { $cfg = Read-Host "Codigo (letras, cifras y guion)" }
-            default { throw "Opcion no valida." }
+        Write-Host "Configuration:  1) HDD   2) SSD   3) microSD / SD card   4) other"
+        switch (Read-Host "Number [1-4]") {
+            "1" { $cfg = "HDD" } "2" { $cfg = "SSD" } "3" { $cfg = "microSD" }
+            "4" { $cfg = Read-Host "Code (letters, digits and dash)" }
+            default { throw "Not a valid option." }
         }
-        if ($cfg -notmatch '^[A-Za-z0-9-]+$') { throw "Codigo no valido." }
+        if ($cfg -notmatch '^[A-Za-z0-9-]+$') { throw "Not a valid code." }
     }
 
-    # ---- ID: siguiente numero libre
-    New-Item -ItemType Directory -Force -Path "resultados" | Out-Null
+    # ---- ID: next free number
+    New-Item -ItemType Directory -Force -Path "results" | Out-Null
     $k = 1
-    do { $ID = "{0}_W_{1:00}" -f $cfg, $k; $k++ } while (@(Get-ChildItem "resultados" -Filter "*_$ID.*" -ErrorAction SilentlyContinue).Count -gt 0)
+    do { $ID = "{0}_W_{1:00}" -f $cfg, $k; $k++ } while (@(Get-ChildItem "results" -Filter "*_$ID.*" -ErrorAction SilentlyContinue).Count -gt 0)
     $dev = "\\.\PhysicalDrive$n"
 
     Write-Host ""
-    Write-Host "Prueba $ID"
-    Write-Host "Se va a BORRAR TODO el disco $n ($($disk.FriendlyName), $([math]::Round($disk.Size/1GB,1)) GB) con la imagen:"
+    Write-Host "Test $ID"
+    Write-Host "This will ERASE THE WHOLE of disk $n ($($disk.FriendlyName), $([math]::Round($disk.Size/1GB,1)) GB) and write the image:"
     Write-Host "  $Img"
-    Write-Host "Cierra el Explorador de archivos y, si Windows te ofrece 'formatear' algun disco, di que NO."
-    $c = Read-Host "Para confirmar escribe exactamente: BORRAR $n"
-    if ($c -ne "BORRAR $n") { throw "No coincide. Abortado, no se ha tocado nada." }
+    Write-Host "Close File Explorer and, if Windows offers to 'format' any disk, say NO."
+    $c = Read-Host "To confirm, type exactly: ERASE $n"
+    if ($c -ne "ERASE $n") { throw "It does not match. Aborted, nothing was touched." }
 
     $F = @{
-        info  = "resultados\info_$ID.txt";   diag = "resultados\diag_$ID.json"
-        mem   = "resultados\memoria_$ID.csv"; dis  = "resultados\disco_$ID.csv"
-        flash = "resultados\flash_$ID.txt";  aud  = "resultados\auditoria_$ID.txt"
+        info  = "results\info_$ID.txt";    diag = "results\diag_$ID.json"
+        mem   = "results\memory_$ID.csv";  dis  = "results\disk_$ID.csv"
+        flash = "results\flash_$ID.txt";   aud  = "results\audit_$ID.txt"
     }
     $absF = @{}
     foreach ($kk in $F.Keys) { $absF[$kk] = Join-Path $PSScriptRoot $F[$kk] }
 
-    # ---- info (sin numeros de serie)
+    # ---- info (no serial numbers)
     $ver = ""
-    try { $ver = (RunTool @("--version")).Out.Trim() } catch { $ver = "desconocida" }
+    try { $ver = (RunTool @("--version")).Out.Trim() } catch { $ver = "unknown" }
     $os = Get-CimInstance Win32_OperatingSystem
     $info = @(
-        "fecha: $((Get-Date).ToString('s'))",
-        "sistema: $($os.Caption) $($os.Version)",
+        "date: $((Get-Date).ToString('s'))",
+        "system: $($os.Caption) $($os.Version)",
         "powershell: $($PSVersionTable.PSVersion)",
-        "sonda: $ver",
-        "herramienta: $(Split-Path $toolExe -Leaf)",
-        "modo: $(if ($Simple) { 'tester' } else { 'metodo' })",
-        "imagen: $(Split-Path $Img -Leaf)",
-        "disco: $($disk.FriendlyName) | $([math]::Round($disk.Size/1GB,1)) GB | $($disk.BusType) | $($disk.PartitionStyle)",
-        "adaptador: $adaptador"
+        "tool: $ver",
+        "executable: $(Split-Path $toolExe -Leaf)",
+        "mode: $(if ($Simple) { 'tester' } else { 'method' })",
+        "image: $(Split-Path $Img -Leaf)",
+        "drive: $($disk.FriendlyName) | $([math]::Round($disk.Size/1GB,1)) GB | $($disk.BusType) | $($disk.PartitionStyle)",
+        "adapter: $adapter"
     )
     [IO.File]::WriteAllText($absF.info, ($info -join "`r`n") + "`r`n", $utf8)
 
-    # ---- --diag (solo lectura)
-    Write-Host "Ejecutando --diag (solo lectura)..."
-    try { $null = RunTool @("--diag", $dev, "--out", $absF.diag) } catch { Write-Host "AVISO: el --diag fallo (no es grave)." }
+    # ---- --diag (read-only)
+    Write-Host "Running --diag (read-only)..."
+    try { $null = RunTool @("--diag", $dev, "--out", $absF.diag) } catch { Write-Host "WARNING: --diag failed (not serious)." }
 
-    # ---- monitores en segundo plano: memoria y contadores del disco (nombres validos en cualquier idioma)
+    # ---- background monitors: memory and disk counters (counter names that work in any language)
     $mon = {
         param($n, $memF, $disF)
         $u = New-Object Text.UTF8Encoding($false)
-        [IO.File]::WriteAllText($memF, "hora,Dirty_kB,Writeback_kB,MemAvailable_kB`r`n", $u)
-        [IO.File]::WriteAllText($disF, "hora,wr_kBs,rd_kBs,wr_await_ms,queue`r`n", $u)
+        [IO.File]::WriteAllText($memF, "time,Dirty_kB,Writeback_kB,MemAvailable_kB`r`n", $u)
+        [IO.File]::WriteAllText($disF, "time,wr_kBs,rd_kBs,wr_await_ms,queue`r`n", $u)
         $prev = $null
         while ($true) {
             $t = Get-Date -Format 'HH:mm:ss'
@@ -243,7 +243,8 @@ try {
                         $nw = [double]$d.AvgDisksecPerWrite_Base - [double]$prev.AvgDisksecPerWrite_Base
                         $aw = 0
                         if ($nw -gt 0) { $aw = ([double]$d.AvgDisksecPerWrite - [double]$prev.AvgDisksecPerWrite) / $f / $nw * 1000 }
-                        $line = ("{0},{1:0},{2:0},{3:0.0},{4}" -f $t, $w, $r, $aw, $d.CurrentDiskQueueLength)
+                        # InvariantCulture: with a comma decimal separator (es-ES...) "23,6" would split the CSV into one column too many
+                        $line = [string]::Format([Globalization.CultureInfo]::InvariantCulture, "{0},{1:0},{2:0},{3:0.0},{4}", $t, $w, $r, $aw, $d.CurrentDiskQueueLength)
                         [IO.File]::AppendAllText($disF, $line + "`r`n", $u)
                     }
                 }
@@ -257,7 +258,7 @@ try {
     $job = Start-Job -ScriptBlock $mon -ArgumentList $n, $absF.mem, $absF.dis
     Start-Sleep -Seconds 4
 
-    # ---- flasheo con hora en cada linea
+    # ---- flash with a timestamp on every line
     Write-Host ""
     $argStr = "--flash-clean --img $(Q $Img) --dev $(Q $dev) --confirm"
     if ($toolPre.Count -gt 0) { $argStr = (($toolPre | ForEach-Object { Q $_ }) -join " ") + " " + $argStr }
@@ -268,17 +269,17 @@ try {
     Remove-Job $job -Force -ErrorAction SilentlyContinue
     $job = $null
 
-    # ---- auditoria (solo lectura)
+    # ---- audit (read-only)
     Write-Host ""
-    Write-Host "Auditoria (solo lectura)..."
+    Write-Host "Audit (read-only)..."
     try { Update-HostStorageCache } catch { }
     Start-Sleep -Seconds 3
     $aud = New-Object Collections.Generic.List[string]
-    $aud.Add("== prueba: $ID")
-    $aud.Add("== fecha: $((Get-Date).ToString('s'))")
+    $aud.Add("== test: $ID")
+    $aud.Add("== date: $((Get-Date).ToString('s'))")
     $aud.Add("")
-    $aud.Add("== particiones del disco $n")
-    try { $aud.Add(((Get-Partition -DiskNumber $n | Format-Table PartitionNumber, DriveLetter, Type, Offset, Size -AutoSize | Out-String).TrimEnd())) } catch { $aud.Add("(no se pudo leer: $_)") }
+    $aud.Add("== partitions of disk $n")
+    try { $aud.Add(((Get-Partition -DiskNumber $n | Format-Table PartitionNumber, DriveLetter, Type, Offset, Size -AutoSize | Out-String).TrimEnd())) } catch { $aud.Add("(could not be read: $_)") }
     $aud.Add("")
     $aud.Add("== nexus-sonda --detect $dev")
     $det = RunTool @("--detect", $dev)
@@ -290,7 +291,7 @@ try {
         $aud.Add("")
         if ($p3 -and $p3.DriveLetter) {
             $dl = "$($p3.DriveLetter):"
-            $aud.Add("== chkdsk $dl (sin /f: solo lectura)")
+            $aud.Add("== chkdsk $dl (without /f: read-only)")
             $ErrorActionPreference = "Continue"
             $ck = (& chkdsk $dl 2>&1 | ForEach-Object { "$_" }) -join "`r`n"
             $ckRc = $LASTEXITCODE
@@ -298,30 +299,36 @@ try {
             $aud.Add($ck)
             $aud.Add("[exit=$ckRc]")
         } else {
-            $aud.Add("== chkdsk omitido: la particion 3 no tiene letra de unidad")
+            $aud.Add("== chkdsk skipped: partition 3 has no drive letter")
         }
     }
     [IO.File]::WriteAllText($absF.aud, ($aud -join "`r`n") + "`r`n", $utf8)
 
-    # ---- resumen
+    # ---- summary (needs Python; summarize.py sits next to this script or in the folder above)
     Write-Host ""
     $py2 = Get-Command python -ErrorAction SilentlyContinue
     if (-not $py2) { $py2 = Get-Command py -ErrorAction SilentlyContinue }
-    if ($py2 -and (Test-Path -LiteralPath ".\04_resumen.py")) {
-        & $py2.Source ".\04_resumen.py" $ID
+    $sumPy = $null
+    foreach ($cand in @(".\summarize.py", "..\summarize.py")) { if (Test-Path -LiteralPath $cand) { $sumPy = (Resolve-Path -LiteralPath $cand).Path; break } }
+    if ($py2 -and $sumPy) {
+        & $py2.Source $sumPy $ID
     } else {
-        Write-Host "--- Resumen rapido ---"
-        Get-Content $absF.flash | Where-Object { $_ -match '\[OK\]|FIN exit|ERROR|IO_EVENT' } | Select-Object -Last 8 | ForEach-Object { Write-Host $_ }
+        Write-Host "--- Quick summary ---"
+        Get-Content $absF.flash | Where-Object { $_ -match '\[OK\]|END exit|ERROR|IO_EVENT' } | Select-Object -Last 8 | ForEach-Object { Write-Host $_ }
     }
 
-    # ---- zip para enviar
-    $zip = Join-Path $PSScriptRoot "resultados\nexus-sonda_$ID.zip"
-    $files = @(Get-ChildItem "resultados" | Where-Object { $_.Name -like "*_$ID.*" -or $_.Name -like "*_$ID.csv.err" } | Where-Object { $_.Extension -ne ".zip" })
+    # ---- zip to send
+    # the medium's model goes in the name (letters and digits only, no serial number) so the zips can be told apart
+    $slug = (([string]$disk.FriendlyName) -replace '[^A-Za-z0-9]+', '-').Trim('-')
+    if ($slug.Length -gt 24) { $slug = $slug.Substring(0, 24).Trim('-') }
+    $zipName = if ($slug) { "nexus-sonda_${ID}_$slug.zip" } else { "nexus-sonda_$ID.zip" }
+    $zip = Join-Path $PSScriptRoot "results\$zipName"
+    $files = @(Get-ChildItem "results" | Where-Object { $_.Name -like "*_$ID.*" -or $_.Name -like "*_$ID.csv.err" } | Where-Object { $_.Extension -ne ".zip" })
     Compress-Archive -Path ($files | ForEach-Object { $_.FullName }) -DestinationPath $zip -Force
     Write-Host ""
-    if ($rc -eq 0) { Write-Host "Flasheo terminado (exit 0)." } else { Write-Host "El flasheo termino con exit $rc." }
-    Write-Host "Envia este fichero:  $zip"
-    Write-Host "Antes de publicarlo en abierto, revisa que no contenga datos personales (la ruta de la imagen puede incluir tu usuario)."
+    if ($rc -eq 0) { Write-Host "Flash finished (exit 0)." } else { Write-Host "The flash ended with exit $rc." }
+    Write-Host "Send this file:  $zip"
+    Write-Host "Before posting it publicly, check that it holds no personal data (the image path may include your user name)."
 }
 catch {
     Write-Host ""
@@ -330,5 +337,5 @@ catch {
 finally {
     if ($job) { Stop-Job $job -ErrorAction SilentlyContinue; Remove-Job $job -Force -ErrorAction SilentlyContinue }
     Write-Host ""
-    Read-Host "Pulsa Enter para cerrar"
+    Read-Host "Press Enter to close"
 }

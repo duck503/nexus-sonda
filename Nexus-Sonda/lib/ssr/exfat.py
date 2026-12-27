@@ -4,7 +4,7 @@ import datetime
 import struct
 import zlib
 
-__all__ = ["format_exfat_partition", "parse_exfat_vbr_tree", "read_existing_part3_tree", "load_exfat_template"]
+__all__ = ["format_exfat_partition", "parse_exfat_vbr_tree", "read_exfat_tree", "read_existing_part3_tree", "load_exfat_template"]
 
 
 def _exfat_vbr_checksum(sectors_0_to_10: bytes) -> int:
@@ -302,71 +302,162 @@ import os
 from pathlib import Path
 from .mbr import read_mbr_partition3
 
-def parse_exfat_vbr_tree(data: bytes) -> tuple[str, list[str], int]:
-    if len(data) < 512 or data[3:11] != b"EXFAT   ":
-        return "", [], 32768
-    _fat_off, _fat_len, clus_off, clus_cnt, root_clus = struct.unpack("<IIIII", data[80:100])
-    sec_sz = 1 << data[108]
-    clus_sz = sec_sz << data[109]
-    heap_base = clus_off * sec_sz
-    queue, seen, dirs, lbl = [(root_clus, "")], set(), [], ""
-    while queue and len(seen) < 256:
-        clus, prefix = queue.pop(0)
-        if clus < 2 or clus >= clus_cnt + 2 or clus in seen:
-            continue
-        seen.add(clus)
-        pos = heap_base + (clus - 2) * clus_sz
-        if pos + clus_sz > len(data):
-            continue
-        buf = data[pos : pos + clus_sz]
-        off = 0
-        while off < len(buf):
-            et = buf[off]
-            if et == 0x00:
-                break
-            if et == 0x83 and buf[off + 1] > 0:
-                nlen = min(buf[off + 1], 11)
-                lbl = buf[off + 2 : off + 2 + nlen * 2].decode("utf-16le", "ignore")
-            elif et == 0x85 and off + 64 <= len(buf) and buf[off + 32] == 0xC0:
-                sec_cnt = buf[off + 1]
-                attr = struct.unpack("<H", buf[off + 4 : off + 6])[0]
-                nlen = buf[off + 35]
-                fclus = struct.unpack("<I", buf[off + 52 : off + 56])[0]
-                raw_name = bytearray()
-                for k in range(2, sec_cnt + 1):
-                    if off + k * 32 + 32 <= len(buf) and buf[off + k * 32] == 0xC1:
-                        raw_name.extend(buf[off + k * 32 + 2 : off + k * 32 + 32])
-                name = raw_name[: nlen * 2].decode("utf-16le", "ignore")
-                if (attr & 0x10) and name and not name.startswith(".") and name != "System Volume Information":
-                    rel = f"{prefix}/{name}" if prefix else name
-                    dirs.append(rel)
-                    if fclus >= 2:
-                        queue.append((fclus, rel))
-                off += (sec_cnt + 1) * 32
-                continue
-            off += 32
-    return lbl, dirs, clus_sz
+# --- Lectura del arbol de carpetas de un volumen exFAT existente --------------------------------------
+# Lector con seek directo: lee el sector de arranque y despues solo los clusters de cada carpeta, siguiendo
+# la cadena del FAT (o el rango contiguo si la carpeta usa NoFatChain). No depende del tamano del volumen
+# (el montón de clusters puede empezar a decenas de MiB del inicio) ni de que cada carpeta quepa en un cluster.
+# Acotado: nunca lee mas de TREE_MAX_READ_MIB ni recorre mas de TREE_MAX_DIRS carpetas.
+TREE_MAX_DIRS = 4096
+TREE_MAX_DEPTH = 16
+TREE_MAX_DIR_CLUSTERS = 256
+TREE_MAX_READ = 128 * 1024 * 1024
+_BAD_NAME_CHARS = set('\\/:*?"<>|')
 
-def read_existing_part3_tree(raw_dev) -> tuple[str, list[str]]:
+
+def _valid_folder_name(name: str) -> bool:
+    return bool(name) and not name.startswith(".") and name != "System Volume Information" and not any(
+        ord(ch) < 32 or ch in _BAD_NAME_CHARS for ch in name)
+
+
+def read_exfat_tree(read_at, base: int = 0, info: dict | None = None, first_only: bool = False) -> tuple[str, list[str], int]:
+    """Devuelve (etiqueta, carpetas, bytes_por_cluster) del volumen exFAT que empieza en el byte `base`.
+
+    read_at(offset, size) -> bytes debe admitir desplazamientos y tamanos multiplo de 512. Una lectura corta
+    (fin de imagen o de medio) se trata como fin de esa carpeta. Si se alcanza algun tope, info["truncated"] = True.
+    first_only=True se detiene en la primera carpeta valida (deteccion rapida: "hay carpetas?")."""
+    info = info if info is not None else {}
+    info["truncated"] = False
+    try:
+        vbr = read_at(base, 512)
+        if len(vbr) < 512 or vbr[3:11] != b"EXFAT   ":
+            return "", [], 32768
+        fat_off, _fat_len, clus_off, clus_cnt, root_clus = struct.unpack("<IIIII", vbr[80:100])
+        sec_shift, spc_shift = vbr[108], vbr[109]
+        if sec_shift < 9 or sec_shift > 12 or spc_shift > 25:
+            return "", [], 32768
+        sec_sz = 1 << sec_shift
+        clus_sz = sec_sz << spc_shift
+        fat_base, heap_base = base + fat_off * sec_sz, base + clus_off * sec_sz
+        budget = [TREE_MAX_READ]
+
+        def fat_next(c: int) -> int:
+            sector = read_at(fat_base + (c * 4 // 512) * 512, 512)
+            if len(sector) < 512:
+                return 0
+            return struct.unpack_from("<I", sector, (c * 4) % 512)[0]
+
+        def chain(first: int, size: int | None, nofat: bool) -> list[int]:
+            if first < 2 or first >= clus_cnt + 2:
+                return []
+            if nofat and size:
+                n = min(-(-size // clus_sz), TREE_MAX_DIR_CLUSTERS)
+                if n == -(-size // clus_sz) and first + n <= clus_cnt + 2:
+                    return list(range(first, first + n))
+                info["truncated"] = True
+                return list(range(first, min(first + n, clus_cnt + 2)))
+            out, c, seen = [], first, set()
+            while 2 <= c < clus_cnt + 2 and c not in seen:
+                if len(out) >= TREE_MAX_DIR_CLUSTERS:
+                    info["truncated"] = True
+                    break
+                seen.add(c)
+                out.append(c)
+                nxt = fat_next(c)
+                if nxt >= 0xFFFFFFF8 or nxt < 2:
+                    break
+                c = nxt
+            return out
+
+        def read_dir(clusters: list[int]) -> bytes:
+            buf = bytearray()
+            for c in clusters:
+                if budget[0] < clus_sz:
+                    info["truncated"] = True
+                    break
+                part = read_at(heap_base + (c - 2) * clus_sz, clus_sz)
+                budget[0] -= clus_sz
+                buf += part
+                if len(part) < clus_sz:
+                    break
+            return bytes(buf)
+
+        lbl, dirs = "", []
+        queue, seen_first = [(chain(root_clus, None, False), "", 0)], {root_clus}
+        while queue:
+            clusters, prefix, depth = queue.pop(0)
+            buf = read_dir(clusters)
+            off = 0
+            while off + 32 <= len(buf):
+                et = buf[off]
+                if et == 0x00:
+                    break
+                if et == 0x83 and buf[off + 1] > 0 and not prefix:
+                    nlen = min(buf[off + 1], 11)
+                    lbl = buf[off + 2 : off + 2 + nlen * 2].decode("utf-16le", "ignore")
+                elif et == 0x85:
+                    sec_cnt = buf[off + 1]
+                    end = off + (sec_cnt + 1) * 32
+                    if sec_cnt < 2 or end > len(buf) or buf[off + 32] != 0xC0:
+                        off += 32
+                        continue
+                    attr = struct.unpack_from("<H", buf, off + 4)[0]
+                    nofat = bool(buf[off + 33] & 0x02)
+                    nlen = buf[off + 35]
+                    (size,) = struct.unpack_from("<Q", buf, off + 56)
+                    (fclus,) = struct.unpack_from("<I", buf, off + 52)
+                    raw_name = bytearray()
+                    for k in range(2, sec_cnt + 1):
+                        if buf[off + k * 32] == 0xC1:
+                            raw_name.extend(buf[off + k * 32 + 2 : off + k * 32 + 32])
+                    name = bytes(raw_name[: nlen * 2]).decode("utf-16le", "ignore")
+                    if (attr & 0x10) and _valid_folder_name(name):
+                        rel = f"{prefix}/{name}" if prefix else name
+                        if len(dirs) >= TREE_MAX_DIRS:
+                            info["truncated"] = True
+                        else:
+                            dirs.append(rel)
+                            if first_only:
+                                return lbl, dirs, clus_sz
+                            if fclus >= 2 and fclus not in seen_first and depth + 1 < TREE_MAX_DEPTH:
+                                seen_first.add(fclus)
+                                queue.append((chain(fclus, size, nofat), rel, depth + 1))
+                            elif depth + 1 >= TREE_MAX_DEPTH:
+                                info["truncated"] = True
+                    off = end
+                    continue
+                off += 32
+        return lbl, dirs, clus_sz
+    except Exception:
+        return "", [], 32768
+
+
+def parse_exfat_vbr_tree(data: bytes) -> tuple[str, list[str], int]:
+    """Compatibilidad: igual que read_exfat_tree, sobre un bloque en memoria que empieza en el sector de arranque."""
+    return read_exfat_tree(lambda off, n: bytes(data[off : off + n]), 0)
+
+
+def read_existing_part3_tree(raw_dev, info: dict | None = None) -> tuple[str, list[str]]:
+    """Etiqueta y carpetas de la particion 3 (segun el MBR) de un dispositivo o imagen abiertos."""
     try:
         sec0 = raw_dev.read_at(0, 512)
         p3_start, p3_size, _ = read_mbr_partition3(sec0)
         if p3_start <= 0 or p3_size <= 0:
             return "", []
-        read_bytes = min(p3_size * 512, 20 * 1024 * 1024)
-        blob = raw_dev.read_at(p3_start * 512, read_bytes)
-        lbl, dirs, _ = parse_exfat_vbr_tree(blob)
+        lbl, dirs, _ = read_exfat_tree(raw_dev.read_at, p3_start * 512, info)
         return lbl, dirs
     except Exception:
         return "", []
+
 
 def load_exfat_template(tpl_file: str) -> tuple[str, list[str], int]:
     if not tpl_file or not os.path.isfile(tpl_file):
         return "", [], 32768
     if tpl_file.lower().endswith(".bin"):
         with open(tpl_file, "rb") as f:
-            blob = f.read(20 * 1024 * 1024)
-        return parse_exfat_vbr_tree(blob)
+            def _rd(off: int, n: int) -> bytes:
+                f.seek(off)
+                return f.read(n)
+            return read_exfat_tree(_rd, 0)
     d = json.loads(Path(tpl_file).read_text(encoding="utf-8"))
     dp = d.get("data_partition") or d.get("exfat") or {}
     return str(dp.get("label", "")), [str(x) for x in (dp.get("folders") or [])], int(dp.get("cluster_bytes") or 32768)

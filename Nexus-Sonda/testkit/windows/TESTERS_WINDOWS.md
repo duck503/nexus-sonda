@@ -10,17 +10,18 @@ Windows 11 support is an **experimental preview**. Thank you for helping validat
 
 ## What you need
 - Windows 10/11, an image to flash (`.img`, ideally the same one the maintainer used), and a test disk.
-- The **diagnostics kit** (`Nexus-Sonda-vX.Y.Z-windows-diagnostics.zip`, extracted to a folder). Check it against `SHA256SUMS.txt` first. It contains `nexus-sonda.exe` (the program), `nexus-sonda-cli.exe` (the same program for terminals), `probar_windows.ps1`, `PROBAR_TESTER.bat` and `04_resumen.py` (optional; needs Python).
+- The **tester kit**: `Nexus-Sonda-windows-testkit.zip`, from the `testkit/windows/` folder of the repository, extracted to a folder. It contains `probar_windows.ps1`, `PROBAR_TESTER.bat`, this guide, `summarize.py` (optional; needs Python) and a `VERSION` file.
+- The **executables** `nexus-sonda.exe` (the program) and `nexus-sonda-cli.exe` (the same program for terminals), downloaded from the Releases page. They must be the **same version as the `VERSION` file of the kit**. Check them against `SHA256SUMS.txt` of that release and put them in the same folder as the script.
 - Put the image in the same folder and name it `test.img` (or the script will ask for its path).
 
 ## Steps
 1. Plug in the test disk. Close File Explorer windows that show it.
 2. Double-click **`PROBAR_TESTER.bat`** and accept the administrator prompt.
-3. The script lists the USB/SD disks. Type the **Number** of your test disk. (The script's prompts are in Spanish: *"Numero ... del disco de PRUEBA"* = disk number; *"Adaptador o lector"* = adapter or reader; *"Para confirmar escribe exactamente: BORRAR n"* = to confirm, type exactly `BORRAR` followed by the disk number.)
+3. The script lists the USB/SD disks. Type the **Number** of your test disk.
 4. Optionally describe the adapter (for example "USB 3.0 SD reader"). Do not type serial numbers.
-5. Type `BORRAR <number>` to confirm.
+5. Type `ERASE <number>` to confirm (for example `ERASE 2`).
 6. Wait. A progress line appears with timestamps. Do not use the disk meanwhile.
-7. At the end the script prints a summary and a file name: `resultados\nexus-sonda_<ID>.zip`.
+7. At the end the script prints a summary and a file name: `results\nexus-sonda_<ID>.zip`.
 
 ## What to send
 Send the `.zip` file together with:

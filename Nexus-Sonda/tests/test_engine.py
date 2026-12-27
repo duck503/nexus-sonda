@@ -108,7 +108,9 @@ class TestNexusSondaEngine(unittest.TestCase):
         self.assertEqual(r_nodev.returncode, 3)
         j3 = json.loads(r_nodev.stdout)
         self.assertEqual(j3.get("schema_version"), 2)
-        self.assertIn("device_not_found", j3.get("error_code", ""))
+        # On Windows a "/dev/..." path is not a device name at all, so it is rejected earlier (same exit code 3)
+        expected = ("device_not_found", "not_a_whole_disk") if os.name == "nt" else ("device_not_found",)
+        self.assertTrue(any(e in j3.get("error_code", "") for e in expected), j3.get("error_code"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

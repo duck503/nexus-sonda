@@ -147,7 +147,7 @@ def _validate_target(dev: str, out_mode: str) -> str:
         emit_err(6, reason or f"os_protected:{real_dev}", out_mode)
     return real_dev
 from dtr import _first_diff, ImgStreamReader as _ImgStreamReader, extract_compressed_image as _dtr_extract, inspect_single_zip_member as _dtr_zip, stream_write_and_hash as _stream_write_and_hash, verify_disk_raw as _dtr_verify
-from ssr.exfat import load_exfat_template as _load_template, read_existing_part3_tree as _read_existing_part3_tree
+from ssr.exfat import load_exfat_template as _load_template, read_exfat_tree as _read_exfat_tree
 def _inspect_single_zip_member(src_path: str, out_mode: str):
     try:
         return _dtr_zip(src_path)
@@ -373,14 +373,6 @@ def main() -> None:
                 emit_err(3, f"cannot_read_target_size:{dev}", out_mode)
             if dev_bytes < img_bytes:
                 emit_err(3, f"target_too_small:img_{img_bytes}_dev_{dev_bytes}", out_mode)
-            # Check existing Partition 3 data on target drive before wiping
-            inh_lbl, inh_dirs = "", []
-            if action == "flash-clean":
-                tgt_det = subprocess.run(_iris_cmd(["--detect", "--json", dev]), capture_output=True, text=True)
-                if tgt_det.returncode == 0:
-                    td = json.loads(tgt_det.stdout)
-                    if td.get("part3_has_data"):
-                        inh_lbl, inh_dirs = _read_existing_part3_tree(probe_dev)
             if action == "update-sys":
                 if arch_type != "HYBRID_APA_EXFAT":
                     emit_err(3, f"update_requires_hybrid_apa_exfat:{arch_type}", out_mode)
@@ -471,11 +463,32 @@ def main() -> None:
                 print(f"[OK] Updated {dev} ({profile}) | Checksum: {csum} | Verify: {verify_mode}")
             sys.exit(0)
         # Full clean flash
+        sys_end = img_bytes // 512      # fin de la region de sistema (sectores); una imagen integrada lleva su propia particion 3 dentro
+        folders_source = "profile"
         try:
             with open_raw_device(dev, write=True) as wdev:
                 _purge_residual_apa_signatures(wdev)
                 img_sha = _stream_write_and_hash(img, wdev, img_bytes, out_mode)
                 disk_sha = _verify_disk(img, wdev, img_bytes, verify_mode, img_sha, out_mode)
+                img_lbl, img_dirs = "", []
+                if not arch_type.startswith("PURE_APA_NATIVE"):
+                    # Imagen integrada: si su MBR coloca la particion 3 DENTRO de la imagen y esa exFAT tiene carpetas, la
+                    # estructura del desarrollador es la plantilla (como un .json/.bin). Se lee del medio ya escrito y
+                    # verificado, antes de reformatear, y solo dentro de los bytes de la imagen (nunca datos antiguos del destino).
+                    try:
+                        _ip3 = read_mbr_partition3(wdev.read_at(0, 512))[0]
+                    except ValueError:
+                        _ip3 = 0
+                    if 0 < _ip3 < img_bytes // 512:
+                        sys_end = _ip3
+                        _lim = img_bytes
+                        _tree_info = {}
+                        _rd = lambda off, n: wdev.read_at(off, min(n, (_lim - off) // 512 * 512)) if off + 512 <= _lim else b""
+                        _l, _d, _ = _read_exfat_tree(_rd, _ip3 * 512, _tree_info)
+                        if _d:
+                            img_lbl, img_dirs = _l, _d
+                            if _tree_info.get("truncated"):
+                                sys.stderr.write("[WARN] image folder layout is larger than the safety limits; the extra folders were ignored\n")
                 if not arch_type.startswith("PURE_APA_NATIVE"):
                     if out_mode == "human":
                         sys.stderr.write("[2/4] Expanding partition 3 and formatting exFAT (32K)...\n")
@@ -496,9 +509,16 @@ def main() -> None:
                     prof_data = json.loads(prof_file.read_text(encoding="utf-8")) if prof_file.is_file() else {}
                     dp = prof_data.get("data_partition") or prof_data.get("exfat") or {}
                     tpl_lbl, tpl_dirs, tpl_clus = _load_template(tpl_file)
-                    fs_label = inh_lbl or tpl_lbl or dp.get("label", "nexus")
-                    base_dirs = tpl_dirs if tpl_dirs else (dp.get("folders") or ["DVD", "CD", "POPS", "VCD", "ART", "APPS", "CFG", "CHT", "THM", "VMC"])
-                    merged_dirs = list(dict.fromkeys([*base_dirs, *inh_dirs]))
+                    fs_label = tpl_lbl or img_lbl or dp.get("label", "nexus")   # nothing is inherited from the old volume of the target drive
+                    if tpl_dirs:
+                        base_dirs, folders_source = tpl_dirs, "template"
+                    elif img_dirs:
+                        base_dirs, folders_source = img_dirs, "image"
+                        sys.stderr.write(f"STEP:IMAGE_LAYOUT:{len(img_dirs)}\n")
+                        sys.stderr.flush()
+                    else:
+                        base_dirs = dp.get("folders") or ["DVD", "CD", "POPS", "VCD", "ART", "APPS", "CFG", "CHT", "THM", "VMC"]
+                    merged_dirs = list(dict.fromkeys(base_dirs))
                     clus_bytes = tpl_clus if tpl_file else int(dp.get("cluster_bytes") or 32768)
                     if out_mode == "human":
                         sys.stderr.write("[3/4] Creating PSBBN folders and verifying APA checksum...\n")
@@ -524,11 +544,11 @@ def main() -> None:
             if getattr(ex, "errno", None) == errno.EBUSY:
                 emit_err(6, f"device_busy:{dev}", out_mode)
             emit_err(4, f"dd_write_failed:{ex}", out_mode)
-        _verify_reopen(img, dev, img_bytes, out_mode)
+        _verify_reopen(img, dev, min(img_bytes, sys_end * 512), out_mode)
         _refresh_linux_kernel_table(dev)
         eff_prof = det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
         csum = _fix_apa_checksum(dev, eff_prof, out_mode)
-        _final_audit(dev, not arch_type.startswith("PURE_APA_NATIVE"), dev_bytes, img_bytes // 512, out_mode)
+        _final_audit(dev, not arch_type.startswith("PURE_APA_NATIVE"), dev_bytes, sys_end, out_mode)
         if arch_type.startswith("PURE_APA_NATIVE"):
             if out_mode == "json":
                 emit_json_ok(
@@ -557,6 +577,7 @@ def main() -> None:
                     verify_mode=verify_mode,
                     image_sha256=img_sha,
                     disk_sha256=disk_sha,
+                    folders_source=folders_source,
                 )
             elif out_mode == "plain":
                 print(f"STATUS=ok\nPROFILE={profile}\nDEVICE={dev}\nPART3={part3_node}\nCHECKSUM={csum}\nVERIFY_MODE={verify_mode}\nIMAGE_SHA256={img_sha}")
