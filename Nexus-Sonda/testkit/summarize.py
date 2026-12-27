@@ -276,6 +276,8 @@ def analyze(ID):
         rows = []
         for ln in wl[1:]:
             q = ln.split(",")
+            if len(q) == 6:   # kit of 22 Dec 2026 and earlier on Windows with a comma decimal: "23,6" was split in two
+                q = [q[0], q[1], q[2], q[3] + "." + q[4], q[5]]
             try:
                 h, mi, se = map(int, q[0].split(":"))
                 rows.append(dict(t=h * 3600 + mi * 60 + se, w=float(q[1]), r=float(q[2]),

@@ -176,54 +176,76 @@ def _scan_apa_chain(p: str, total_sectors: int):
         pass
     return chain, last_end
 
+def _p3_has_folders(f, base: int) -> bool:
+    """Senal de "estructura del desarrollador": hay al menos una carpeta en el indice (la etiqueta, los ficheros
+    y las carpetas ocultas o de sistema, como "System Volume Information", no cuentan)."""
+    try:
+        from ssr.exfat import read_exfat_tree
+
+        def _rd(off: int, n: int) -> bytes:
+            f.seek(off)
+            return f.read(n)
+        return bool(read_exfat_tree(_rd, base, {}, True)[1])
+    except Exception:
+        return False
+
+def _scan_exfat_root(f, base: int, size_bytes: int) -> dict:
+    """Lee la raiz de la exFAT que empieza en base dentro de f (fichero, dispositivo o memoria)."""
+    res = {"part3_present": False, "part3_has_data": False, "part3_has_folders": False, "part3_label": ""}
+    try:
+        f.seek(base)
+        vbr = f.read(512)
+        if len(vbr) < 512 or vbr[3:11] != b"EXFAT   ":
+            return res
+        res["part3_present"] = True
+        fat_off, _fat_len, clus_off, clus_cnt, root_clus = struct.unpack("<IIIII", vbr[80:100])
+        sec_shift, spc_shift = vbr[108], vbr[109]
+        if sec_shift < 9 or sec_shift > 12 or spc_shift > 25:
+            return res
+        sec_sz = 1 << sec_shift
+        clus_sz = sec_sz << spc_shift
+        heap_base = base + clus_off * sec_sz
+        queue, seen = [root_clus], set()
+        while queue and len(seen) < 64:
+            clus = queue.pop(0)
+            if clus < 2 or clus >= clus_cnt + 2 or clus in seen:
+                continue
+            seen.add(clus)
+            pos = heap_base + (clus - 2) * clus_sz
+            if pos + clus_sz > size_bytes:
+                continue
+            f.seek(pos)
+            buf = f.read(clus_sz)
+            for off in range(0, len(buf), 32):
+                etype = buf[off]
+                if etype == 0x00:
+                    break
+                if etype == 0x83 and buf[off + 1] > 0:
+                    nlen = min(buf[off + 1], 11)
+                    res["part3_label"] = buf[off + 2 : off + 2 + nlen * 2].decode("utf-16le", "ignore")
+                elif etype == 0x85:
+                    res["part3_has_data"] = True
+                    res["part3_has_folders"] = _p3_has_folders(f, base)
+                    return res
+    except Exception:
+        pass
+    return res
+
 def _inspect_exfat_part3(p: str, mbr_parts: list, size_bytes: int, compressed: bool) -> dict:
-    res = {"part3_present": False, "part3_has_data": False, "part3_label": ""}
-    if compressed:
-        return res
+    res = {"part3_present": False, "part3_has_data": False, "part3_has_folders": False, "part3_label": ""}
     p3 = next((pt for pt in mbr_parts if pt["num"] == 3), None)
     if not p3 or p3["start"] <= 0:
         return res
     base = p3["start"] * 512
+    if compressed:
+        return res   # dentro de un comprimido solo se ve el sector 0; la GUI descomprime las hibridas y vuelve a mirar
     if size_bytes < base + 65536:
         return res
     try:
         with _open_iris_target(p, "rb") as f:
-            f.seek(base)
-            vbr = f.read(512)
-            if len(vbr) < 512 or vbr[3:11] != b"EXFAT   ":
-                return res
-            res["part3_present"] = True
-            fat_off, _fat_len, clus_off, clus_cnt, root_clus = struct.unpack("<IIIII", vbr[80:100])
-            sec_shift, spc_shift = vbr[108], vbr[109]
-            if sec_shift < 9 or sec_shift > 12 or spc_shift > 25:
-                return res
-            sec_sz = 1 << sec_shift
-            clus_sz = sec_sz << spc_shift
-            heap_base = base + clus_off * sec_sz
-            queue, seen = [root_clus], set()
-            while queue and len(seen) < 64:
-                clus = queue.pop(0)
-                if clus < 2 or clus >= clus_cnt + 2 or clus in seen:
-                    continue
-                seen.add(clus)
-                pos = heap_base + (clus - 2) * clus_sz
-                if pos + clus_sz > size_bytes:
-                    continue
-                f.seek(pos)
-                buf = f.read(clus_sz)
-                for off in range(0, len(buf), 32):
-                    etype = buf[off]
-                    if etype == 0x00:
-                        break
-                    if etype == 0x83 and buf[off + 1] > 0:
-                        nlen = min(buf[off + 1], 11)
-                        res["part3_label"] = buf[off + 2 : off + 2 + nlen * 2].decode("utf-16le", "ignore")
-                    elif etype == 0x85:
-                        res["part3_has_data"] = True
-                        return res
+            return _scan_exfat_root(f, base, size_bytes)
     except Exception:
-        pass
-    return res
+        return res
 
 def inspect_target(p: str, profile_override: str = "", full_chain: bool = True) -> dict:
     if os.name == "nt" and str(p).lower().startswith("\\\\.\\"):
@@ -264,7 +286,7 @@ def inspect_target(p: str, profile_override: str = "", full_chain: bool = True) 
         "architecture": arch, "recommended_flash_mode": flash_mode,
         "mbr_partitions_count": len(mbr_parts), "mbr_partitions": mbr_parts,
         "apa_partitions_count": len(apa_chain), "apa_end_sector_est": apa_end, "apa_chain": apa_chain,
-        "part3_present": p3_info["part3_present"], "part3_has_data": p3_info["part3_has_data"], "part3_label": p3_info["part3_label"],
+        "part3_present": p3_info["part3_present"], "part3_has_data": p3_info["part3_has_data"], "part3_has_folders": p3_info["part3_has_folders"], "part3_label": p3_info["part3_label"],
     }
 
 def main():

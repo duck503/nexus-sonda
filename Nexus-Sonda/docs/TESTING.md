@@ -16,7 +16,7 @@ The checksum depends on the size of the medium, so it is only compared between r
 
 ## Windows test kit
 
-Windows support is a preview. Testers can run the **diagnostics kit** published with each pre-release (`Nexus-Sonda-vX.Y.Z-windows-diagnostics.zip`): the two executables, a guided script that lists only USB/SD disks and asks you to type `ERASE <number>` before erasing, and a guide. Source: [`testkit/windows/`](../testkit/windows/).
+Windows support is a preview. Testers can run the **tester kit** (`Nexus-Sonda-windows-testkit.zip`, in [`testkit/windows/`](../testkit/windows/) of the repository): a guided script that lists only USB/SD disks and asks you to type `ERASE <number>` before erasing, and a guide. The kit has no executables: download `nexus-sonda.exe` and `nexus-sonda-cli.exe` of the same version (the kit carries a `VERSION` file) from the Releases page and check them against `SHA256SUMS.txt`. The zip is rebuilt by `lanzadera.sh` and a test fails if it is out of date (`packaging/windows/make-testkit-zip.sh`).
 
 * Use **only** media you can lose. The test erases the whole disk.
 * The result zip contains timings, disk and memory counters, `--diag`/`--detect` output and the disk model and size. It contains no serial numbers. It can contain the path of the image (and therefore your Windows user name): check it before posting it.

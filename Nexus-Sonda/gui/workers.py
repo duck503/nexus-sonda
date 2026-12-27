@@ -222,10 +222,58 @@ def pick_file(title=None, patterns=("*.img", "*.xz", "*.zip", "*.7z", "*.gz"), l
             return ""
     return filedialog.askopenfilename(title=title, filetypes=[(label, pat_str), ("All", "*.*")]) or ""
 
+def extract_hybrid_archive(img: str) -> tuple[str, str]:
+    """Descomprime una imagen HIBRIDA comprimida (zip, xz, 7z, tar.gz) a un directorio temporal junto al archivo (o en SONDA_TMPDIR)
+    para que Iris pueda mirar su exFAT. Devuelve (ruta_del_img, directorio_temporal). Si algo falla, borra el temporal y relanza."""
+    import tempfile, zipfile
+    _lib = str(Path(__file__).resolve().parent.parent / "lib")
+    if _lib not in sys.path:
+        sys.path.insert(0, _lib)
+    base = os.environ.get("SONDA_TMPDIR") or os.path.dirname(os.path.abspath(img))
+    tmp = tempfile.mkdtemp(prefix=".gd_ext_", dir=base)
+    try:
+        if zipfile.is_zipfile(img):
+            with zipfile.ZipFile(img) as z:
+                cands = [i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith(".img")
+                         and not i.filename.startswith("__MACOSX/") and not os.path.basename(i.filename).startswith("._")]
+                if len(cands) != 1:
+                    raise RuntimeError("iris_detect_failed")
+                info = cands[0]
+                if shutil.disk_usage(tmp).free < info.file_size + (64 << 20):
+                    raise RuntimeError(f"insufficient_temp_space:{base}")
+                out = os.path.join(tmp, os.path.basename(info.filename))
+                pending = 0
+                with z.open(info) as fin, open(out, "wb") as dst:
+                    while True:
+                        chunk = fin.read(4 << 20)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                        pending += len(chunk)
+                        if pending >= (64 << 20):   # acota las paginas sucias (escritorio fluido)
+                            dst.flush(); os.fsync(dst.fileno()); pending = 0
+                    dst.flush(); os.fsync(dst.fileno())
+        else:
+            if shutil.disk_usage(tmp).free < 2 * os.path.getsize(img):
+                raise RuntimeError(f"insufficient_temp_space:{base}")
+            from dtr import extract_compressed_image
+            out = extract_compressed_image(img, tmp, "json")
+        if not os.path.isfile(out):
+            raise RuntimeError("image_not_found")
+        return out, tmp
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+def remove_extracted(tmp: str) -> None:
+    """Borra el temporal creado por extract_hybrid_archive (solo si lleva su prefijo)."""
+    if tmp and os.path.basename(os.path.normpath(tmp)).startswith(".gd_ext_") and os.path.isdir(tmp):
+        shutil.rmtree(tmp, ignore_errors=True)
+
 def resolve_custom_iris_plan(parent, det: dict, tr_fn):
     arch = det.get("architecture", "UNKNOWN_OR_NON_APA")
     prof = det.get("profile", "unknown")
-    has_data = bool(det.get("part3_has_data", False))
+    has_data = bool(det.get("part3_has_folders", False))   # la senal es una carpeta; un fichero suelto no basta
     if arch == "PURE_APA_NATIVE":
         return {"action": "flash", "flag": "--flash", "label": tr_fn("GUI_IRIS_PURE_APA", "Pure APA detected"), "status": tr_fn("GUI_IRIS_MSG_PURE", "🔭 Pure APA detected — flashing...")}
     if has_data:

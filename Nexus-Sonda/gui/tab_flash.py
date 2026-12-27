@@ -5,7 +5,7 @@ from tkinter import ttk, messagebox
 import config
 from config import *
 from widgets import PillButton, RoundedCard, RoundedProgress, make_pill_btn
-from workers import check_disk_fit as _check_fit, open_terminal, prompt_sudo_password, popen_elevated, pick_file, resolve_custom_iris_plan, scan_physical_drives_labels, iris_detect_target, sync_nexus_editions_bg, prep_dl_nexus_worker, prompt_keep_downloaded_image, ask_inline_confirm
+from workers import check_disk_fit as _check_fit, open_terminal, prompt_sudo_password, popen_elevated, pick_file, resolve_custom_iris_plan, extract_hybrid_archive, remove_extracted, scan_physical_drives_labels, iris_detect_target, sync_nexus_editions_bg, prep_dl_nexus_worker, prompt_keep_downloaded_image, ask_inline_confirm
 class FlashTab(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
@@ -437,7 +437,43 @@ class FlashTab(tk.Frame):
     def _run_custom_with_tpl(self, img, dev, tpl_json):
             self._set_busy(True); self.prog_var.set(0); self.status_lbl.config(text=self.tr("GUI_VALIDATING_TARGET", "⏳ Validating image and target drive..."))
             threading.Thread(target=self._run_flash_worker, args=(img, dev, "--flash-custom", None, ["--tpl", tpl_json]), daemon=True).start()
+    def _cleanup_insp(self):
+            tmp = getattr(self, "_insp_tmp", None)
+            self._insp_tmp = None
+            if tmp:
+                remove_extracted(tmp)
+    def _inspect_hybrid_archive(self, img):
+            """Imagen hibrida dentro de un comprimido: se descomprime a un temporal, se vuelve a pasar Iris sobre el .img y se
+            devuelve (img_extraida, det) o None si falla. El temporal se borra al terminar el flasheo o al cancelar."""
+            self._set_busy(True)
+            self.status_lbl.config(text=self.tr("GUI_EXTRACT_INSPECT", "📦 Hybrid image inside an archive: decompressing it to look at its folders..."))
+            box = {}
+            def work():
+                try:
+                    box["res"] = extract_hybrid_archive(img)
+                except BaseException as ex:
+                    box["err"] = str(ex) or type(ex).__name__
+            th = threading.Thread(target=work, daemon=True); th.start()
+            while th.is_alive():
+                self.app.update(); th.join(0.05)
+            self._set_busy(False)
+            if "err" in box:
+                self.status_lbl.config(text="")
+                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), self.tr("GUI_EXTRACT_FAIL", "Could not decompress the image to inspect it:\n{err}").replace("\\n", "\n").format(err=box["err"]))
+                return None
+            path, tmp = box["res"]
+            self._insp_tmp = tmp
+            rc, det2 = self._iris_detect_target(path)
+            if rc != 0 or det2.get("architecture") != "HYBRID_APA_EXFAT":
+                self._cleanup_insp()
+                self.status_lbl.config(text="")
+                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), self.tr("GUI_IMG_INVALID_M", "The selected file is not a valid PSBBN image."))
+                return None
+            self.log(f"[IRIS] {path} (decompressed) -> profile={det2.get('profile')} part3_has_folders={det2.get('part3_has_folders')}")
+            self.status_lbl.config(text="")
+            return path, det2
     def on_flash_local(self):
+            self._cleanup_insp()
             sel_drv = self.drive_var.get()
             if not sel_drv or TAG_PROTECTED in sel_drv:
                 messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
@@ -459,13 +495,19 @@ class FlashTab(tk.Frame):
             if arch == "UNKNOWN_OR_NON_APA":
                 messagebox.showerror(self.tr("GUI_IMG_INCOMPAT_T", "Incompatible image"), self.tr("GUI_IMG_INCOMPAT_M", "The selected image does not contain a valid PlayStation 2 APA header.")); return
             if self.selected_card in ("custom", None):
+                if det.get("compressed") and arch != "PURE_APA_NATIVE":
+                    got = self._inspect_hybrid_archive(img)
+                    if not got:
+                        return
+                    img, det = got
                 plan = resolve_custom_iris_plan(self.app, det, self.tr)
                 if plan.get("action") == "cancel":
+                    self._cleanup_insp()
                     return
                 if plan.get("action") == "tpl":
                     self.ask_inline(sel_drv, f"Flashear [{plan['label']}]: {Path(img).name}", lambda: self._run_custom_with_tpl(img, dev, plan["tpl_json"]))
                     return
-                if det.get("part3_has_data"):
+                if det.get("part3_has_folders"):
                     st_msg = plan.get("status") or self.tr("GUI_IRIS_MSG_DATA", "🔭 Flashing hybrid system + exFAT with existing files...")
                     self.ask_inline(sel_drv, f"Flashear [{plan['label']}]: {Path(img).name}", lambda: (self._set_busy(True), self.prog_var.set(0), self.status_lbl.config(text=st_msg), threading.Thread(target=self._run_flash_worker, args=(img, dev, "--flash"), daemon=True).start()))
                     return
@@ -522,6 +564,7 @@ class FlashTab(tk.Frame):
     def _prompt_keep_downloaded_image(self, dl_path: str):
         prompt_keep_downloaded_image(self, dl_path)
     def _on_flash_done(self, rc, out):
+            self._cleanup_insp()
             self._set_busy(False)
             if hasattr(self, "chk_fast_verify"): self.chk_fast_verify.config(state="normal")
             self.select_card(self.selected_card); self.log(out)

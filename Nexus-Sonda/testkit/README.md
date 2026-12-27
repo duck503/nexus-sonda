@@ -5,7 +5,7 @@ Scripts that test Nexus Sonda on real, sacrificial media and write the results i
 | Folder | What it is |
 |:--|:--|
 | `linux/probar_linux.sh` | One menu: **1** flash test, **2** extra tests (T3 to T8), **3** SSD pause study, **4** audit after a GUI flash |
-| `windows/` | `PROBAR_TESTER.bat` and `probar_windows.ps1` (guided flash test) and the tester guide |
+| `windows/` | `PROBAR_TESTER.bat` and `probar_windows.ps1` (guided flash test), the tester guide and `Nexus-Sonda-windows-testkit.zip` (all of that without executables, rebuilt by `lanzadera.sh`) |
 | `summarize.py` | Summary of one test, results matrix, zip to upload and pause-study table (Python standard library only) |
 
 **These tests erase the whole medium you choose.** Use only a microSD card, USB stick or disk you can lose. Both kits offer only USB or SD disks that are not part of the running system, and ask you to confirm before writing (the disk name on Linux, `ERASE <number>` on Windows).
