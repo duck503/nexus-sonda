@@ -167,6 +167,19 @@ Nexus Sonda is a hobbyist community project maintained in spare time — thank y
 
 ## ⚖️ License & Legal Disclaimer
 
-- **Nexus Sonda:** Copyright (C) 2026 **Nexus Sonda Contributors**. Licensed under the **MIT License** (see `LICENSE`).
-- **PSBBN Nexus & third-party components:** Copyright (C) 2026 **Danny Nunez (`dnunezx`) and PSBBN-Nexus contributors**. Licensed under the **Academic Free License version 3.0 (AFL-3.0)**. Third-party tools retain their respective licenses (see `share/licenses/`).
-- **Trademarks & proprietary files:** *PlayStation*, *PlayStation 2* and *PlayStation Broadband Navigator* are trademarks of Sony Interactive Entertainment Inc. This is an independent community project with no affiliation with or endorsement from Sony or NASA. Icon inspired by NASA's Pioneer and Voyager missions. Nexus Sonda does not host or distribute proprietary Sony/PlayStation binaries. **Raw disk flashing erases all data on the selected target drive — use at your own risk.**
+## License & Legal Disclaimer
+
+- **Nexus Sonda** (this program): Copyright (C) 2026 duck503 and Nexus Sonda contributors.
+  Licensed under the **MIT License** (see `LICENSE`).
+- **PSXCore** (bundled files used to create the virtual PS1 memory cards and the PSXCore volume):
+  Copyright (C) 2026 **Danny Nunez (`dnunezx`)**. Licensed under the **Academic Free License v3.0**
+  (see `share/licenses/PSXCore-LICENSE.txt` and `share/licenses/AFL-3.0.txt`).
+  Nexus Sonda works with the **PSBBN Nexus** project by the same author; it is not part of that project
+  and is not endorsed by it.
+- **Other third-party components** (Python, Tcl/Tk, certifi and others) keep their own licenses.
+  See `share/licenses/THIRD_PARTY_NOTICES.md`.
+- **Trademarks & proprietary files:** *PlayStation*, *PlayStation 2* and *PlayStation Broadband Navigator*
+  are trademarks of Sony Interactive Entertainment Inc. This is an independent community project with no
+  affiliation with or endorsement from Sony or NASA. Icon inspired by NASA's Pioneer and Voyager missions.
+  Nexus Sonda does not host or distribute proprietary Sony/PlayStation binaries.
+- **Warning:** raw disk flashing erases all data on the selected target drive. Use at your own risk.
