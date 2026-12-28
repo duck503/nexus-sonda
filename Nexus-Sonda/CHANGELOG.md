@@ -5,6 +5,24 @@ Versioning: [Semantic Versioning](https://semver.org/) (pre-releases: `-alpha.N`
 
 ## [Unreleased]
 
+## [Unreleased]
+
+Work towards 0.6.0 *LOI Protocol* (Windows towards stable). Internal alpha and beta builds are not published; the first public version of this line will be `0.6.0-rc.1`.
+
+### Added
+
+- **New logo.** A probe in orbit with the Moon below it, in a single blue palette that stays readable at 16 px. Icons are shipped for the window, the launcher and the Windows `.exe` (`.ico` with 16 to 256 px).
+- **`docs/ABOUT_THE_NAME.md`**: a short page on where the name and the codenames come from.
+- **`--dry-run` says what it would write.** An update simulation reports how much of the system area it would write, that Partition 3 is not touched (where it starts and its size) and that the drive must not be used until the update has finished; a flash simulation says it would erase the drive. In `--json` the new fields are `destroys_existing_data`, `will_write_bytes`, `partition3_untouched`, `partition3_start_sector`, `partition3_sectors` (update) and `image_bytes` (flash); the contract is additive, so `schema_version` stays 2. The new module `lib/dryrun.py` is listed in the Windows build (`hiddenimports`), and a test now fails if a local module that others import is missing from that list. Tests: `tests/test_dryrun.py` and two lab tests with loop devices.
+- **Double-click on a card does what its button does.** In the flashing tab, a double-click on a card (Universal, Definitive, Custom) presses that card's own button (*Download & Flash*, *Download / Launch official*, or *Flash local image*): same flow, same confirmations, nothing new is written without them. It is ignored while an operation is running, and a second trigger within 1.5 s (a triple click) is dropped. The *Extra Resources* cards (Fix Trash, PSXCore) work the same way. Tests: `tests/test_card_double_click.py`.
+
+### Changed
+
+- **The desktop icon is refreshed when it changes.** The copy used by the launcher (`~/.local/share/icons/...`) was replaced only if the file looked newer; it is now compared by content, uses a 256 px version, and the desktop icon cache is asked to refresh. A new logo shows up after the next run instead of keeping the old one.
+- **Sharper window icon.** The sidebar and window icons were made by dropping pixels from the 512 px logo, which looked jagged (more on Windows). Smooth pre-scaled versions (32 to 128 px) are now shipped in `share/icons/` and the right one is chosen from the screen scale (100 %, 150 %, 200 %). If they are missing the old behaviour is used. New module `gui/icon_sizes.py`, test `tests/test_icon_sizes.py`.
+
+- **The GUI explains a disconnection in plain words.** When the drive stops responding or is unplugged during a flash or an update (`[Errno 5] Input/output error`, `[Errno 19]`, Windows error 1167 or 55), the error window used to show the raw text (`dd_update_or_verify_failed:OSError:...`). It now says what happened, whether Partition 3 was touched, that the drive must not be used until the update is run again (or flashed again), and to try another USB port or cable. Texts in English, Spanish and Portuguese. Tests: `tests/test_flash_errors.py`.
+
 ## [0.5.0] — *Iris Tribute*
 
 First stable release of the 0.5 line. It contains everything listed under 0.5.0-rc1, rc2 and rc3 below, plus the changes in this section. Status: Linux is stable; `--update-sys` (update) is marked experimental in the interface; the Windows build ships inside the release as a preview and is not yet considered stable.

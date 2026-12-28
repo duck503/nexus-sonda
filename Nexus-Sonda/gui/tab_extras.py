@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox
 import config
 from config import *
 from widgets import PillButton, make_pill_btn
+from card_actions import OnceGuard
 
 TRASH_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", ".Spotlight-V100", ".Trashes", ".fseventsd", "$RECYCLE.BIN", "System Volume Information"}
 
@@ -33,6 +34,7 @@ class ExtrasTab(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
+        self._dbl_guard = OnceGuard()
         self._build_extras_page()
 
     def __getattr__(self, k):
@@ -62,6 +64,7 @@ class ExtrasTab(tk.Frame):
         self.extra_btns.append(ebtn)
         self.extra_cards.append((card, t_lbl, d_lbl))
         self.extra_card_map["notrash"] = (card, t_lbl, d_lbl)
+        self._bind_card_double((card, row, left, t_lbl, d_lbl), self.run_notrash)
 
         card2 = tk.Frame(p, bd=0, relief="flat", padx=12, pady=10, cursor="hand2")
         card2.pack(fill="x", pady=5)
@@ -79,10 +82,21 @@ class ExtrasTab(tk.Frame):
         self.extra_btns.append(ebtn2)
         self.extra_cards.append((card2, t_lbl2, d_lbl2))
         self.extra_card_map["psxcore"] = (card2, t_lbl2, d_lbl2)
+        self._bind_card_double((card2, row2, left2, t_lbl2, d_lbl2), self.run_psxcore_setup)
 
         self.ext_status_lbl = tk.Label(p, text=self.tr("GUI_READY", "Ready."), font=("Sans", 9), anchor="w")
         self.ext_status_lbl.pack(fill="x", pady=(14, 2))
 
+
+    def _bind_card_double(self, widgets, action):
+        for w in widgets:
+            w.bind("<Double-Button-1>", lambda e, fn=action: self._on_extra_double(fn))
+
+    def _on_extra_double(self, action):
+        # Doble clic = pulsar el boton del cajon: la misma funcion, una sola vez y no durante otra operacion.
+        if getattr(self, "busy", False) or not self._dbl_guard.allow():
+            return
+        action()
 
     def _paint_extra_card(self, key, hover=False):
         if key not in getattr(self, "extra_card_map", {}):

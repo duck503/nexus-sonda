@@ -115,6 +115,11 @@ Parsers must **ignore unknown lines**. Do not parse human-mode text.
 | `image_sha256` | string | SHA-256 of the source image stream |
 | `disk_sha256` | string | `"fast_verified"` or the full digest in `strict` mode |
 | `dry_run` | bool | Present and `true` for simulations |
+| `destroys_existing_data` | bool | Simulations only. `false` for `update-sys`, `true` for `flash-clean` |
+| `will_write_bytes` | int | Simulated `update-sys` only: bytes of the system area that would be written (never Partition 3) |
+| `partition3_untouched` | bool | Simulated `update-sys` only: always `true` |
+| `partition3_start_sector`, `partition3_sectors` | int | Simulated `update-sys` only: where the drive's Partition 3 is |
+| `image_bytes` | int | Simulated `flash-clean` only: size of the image that would be written |
 
 ### `stdout` — error (exit ≠ 0)
 

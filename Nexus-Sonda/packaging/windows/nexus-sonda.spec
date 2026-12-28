@@ -53,6 +53,8 @@ hiddenimports = [
     "iris",
     "goldendisk",
     "dtr",
+    "dryrun",
+    "icon_sizes",
     "fetch_release",
     "uuid",
     "runpy",
@@ -63,6 +65,8 @@ hiddenimports = [
     "tab_flash",
     "tab_extras",
     "tab_settings",
+    "flash_errors",
+    "card_actions",
 ]
 
 a = Analysis(

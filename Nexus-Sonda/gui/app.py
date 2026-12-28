@@ -2,6 +2,7 @@
 import json, os, subprocess, tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import config
+import icon_sizes
 from config import *
 from widgets import PillButton, make_pill_btn
 from tab_flash import FlashTab
@@ -246,9 +247,15 @@ class SondaApp(tk.Tk):
             return
         try:
             ic_dst = Path.home() / ".local/share/icons/hicolor/256x256/apps/nexus-sonda.png"
-            if not ic_dst.exists() or ICON_FILE.stat().st_mtime > ic_dst.stat().st_mtime:
+            ic_src = icon_sizes.icon_path(ICON_FILE.parent, icon_sizes.DESKTOP_SIZE) or ICON_FILE
+            if not icon_sizes.same_file(ic_src, ic_dst):      # by content: a new logo is picked up even with an older date
                 ic_dst.parent.mkdir(parents=True, exist_ok=True)
-                __import__("shutil").copy2(ICON_FILE, ic_dst)
+                __import__("shutil").copy2(ic_src, ic_dst)
+                try:   # best effort: ask the desktop to forget the old icon
+                    subprocess.run(["gtk-update-icon-cache", "-f", "-t", str(ic_dst.parents[3])],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                except Exception:
+                    pass
             appimg = os.environ.get("APPIMAGE", "")
             if appimg and Path(appimg).is_file():
                 dsk = Path.home() / ".local/share/applications/nexus-sonda.desktop"
@@ -260,14 +267,28 @@ class SondaApp(tk.Tk):
         except Exception:
             pass
 
+    def _load_icons(self):
+        """Smooth pre-scaled icons when shipped; otherwise the old (jagged) subsample of the big PNG."""
+        try:
+            dpi = self.winfo_fpixels("1i")
+        except Exception:
+            dpi = 96
+        d = ICON_FILE.parent
+        side = icon_sizes.icon_path(d, icon_sizes.pick_size(dpi))
+        wins = [icon_sizes.icon_path(d, n) for n in icon_sizes.WINDOW_SIZES]
+        if side and all(wins):
+            return tk.PhotoImage(file=str(side)), [tk.PhotoImage(file=str(w)) for w in wins]
+        raw = tk.PhotoImage(file=str(ICON_FILE))
+        return (raw.subsample(max(1, raw.width() // 56)),
+                [raw.subsample(max(1, raw.width() // 128))])
+
     def _build_ui(self):
         self.main_pane = tk.Frame(self); self.main_pane.pack(fill="both", expand=True)
         self.sidebar = tk.Frame(self.main_pane, width=220); self.sidebar.pack(side="left", fill="y"); self.sidebar.pack_propagate(False)
         if ICON_FILE.exists():
             try:
-                raw_icon = tk.PhotoImage(file=str(ICON_FILE))
-                self._side_icon = raw_icon.subsample(max(1, raw_icon.width() // 56))
-                self.iconphoto(True, raw_icon.subsample(max(1, raw_icon.width() // 128)))
+                self._side_icon, win_icons = self._load_icons()
+                self.iconphoto(True, *win_icons)
                 self.after(600, self._sync_desktop_icon)
                 tk.Label(self.sidebar, image=self._side_icon).pack(pady=(16, 4))
             except Exception: pass

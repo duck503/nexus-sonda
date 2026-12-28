@@ -43,7 +43,7 @@ Aliases kept for compatibility: `--flash`, `--flash-nexus`, `--flash-custom` →
 | `--profile <p>` | flash, update, fix | `auto` (default) · `nexus` · `definitive` · `custom` |
 | `--tpl <file>` | `--profile custom` | exFAT directory template (`.json` or `.bin`); takes precedence over the folders of an integrated image |
 | `--verify <mode>` | flash, update | `strict` (default, full SHA-256 read-back) · `fast` (head + tail windows) |
-| `--dry-run` | all | Validate everything, write nothing |
+| `--dry-run` | all | Validate everything, write nothing, and say what would be written (in `--json`: `destroys_existing_data`, `will_write_bytes`, `partition3_untouched`, `image_bytes`; in the terminal: a short explanation) |
 | `--confirm` | all writes | Required in non-interactive mode; without it the tool exits `2` |
 | `--json` / `--plain` / `--human` | all | Output format (`--plain` also accepts `-q`, `--quiet`) |
 | `--include-system` | `--list-disks` | Also list OS-protected drives (never writable) |

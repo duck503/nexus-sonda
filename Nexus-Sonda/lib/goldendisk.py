@@ -27,6 +27,7 @@ from ssr import (
     read_mbr_partition3,
     restore_mbr_partition3,
 )
+import dryrun
 from ssr.rawdev import CHUNK_BYTES
 from ssr.audit import audit_final_state
 IRIS_BIN = SCRIPT_DIR / "iris.py"
@@ -454,11 +455,14 @@ def main() -> None:
         if dry_run:
             if out_mode == "json":
                 if action == "update-sys":
-                    emit_json_ok(action="update-sys", dry_run=True, profile=det_prof, device=dev, verify_mode=verify_mode)
+                    emit_json_ok(action="update-sys", dry_run=True, profile=det_prof, device=dev, verify_mode=verify_mode, **dryrun.update_summary(upd_bytes, d_p3_s, d_p3_sz))
                 else:
-                    emit_json_ok(action="flash-clean", dry_run=True, profile=det_prof, architecture=arch_type, device=dev, verify_mode=verify_mode)
+                    emit_json_ok(action="flash-clean", dry_run=True, profile=det_prof, architecture=arch_type, device=dev, verify_mode=verify_mode, **dryrun.flash_summary(img_bytes))
             else:
                 print(f"[DRY-RUN OK] Ready for {action} on {dev} ({det_prof} | verify={verify_mode})")
+                if out_mode == "human":
+                    for _ln in (dryrun.update_text(dev, upd_bytes, d_p3_s, d_p3_sz) if action == "update-sys" else dryrun.flash_text(dev, img_bytes)):
+                        print(_ln)
             sys.exit(0)
         with open_raw_device(dev, write=False) as recheck_dev:
             if recheck_dev.size_bytes != dev_bytes:

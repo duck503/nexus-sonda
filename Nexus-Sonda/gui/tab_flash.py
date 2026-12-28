@@ -5,11 +5,14 @@ from tkinter import ttk, messagebox
 import config
 from config import *
 from widgets import PillButton, RoundedCard, RoundedProgress, make_pill_btn
+from flash_errors import drive_gone, gone_message_key
+from card_actions import OnceGuard, card_action
 from workers import check_disk_fit as _check_fit, open_terminal, prompt_sudo_password, popen_elevated, pick_file, resolve_custom_iris_plan, extract_hybrid_archive, remove_extracted, scan_physical_drives_labels, iris_detect_target, sync_nexus_editions_bg, prep_dl_nexus_worker, prompt_keep_downloaded_image, ask_inline_confirm
 class FlashTab(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
+        self._dbl_guard = OnceGuard()
         self._build_flash_page()
     def __getattr__(self, k): return getattr(self.app, k)
     def _build_flash_page(self):
@@ -41,6 +44,7 @@ class FlashTab(tk.Frame):
                     self.ed_card = cid
                 for w in (f, row, left, t_lbl, d_lbl):
                     w.bind("<Button-1>", lambda e, c=cid: self.select_card(c))
+                    w.bind("<Double-Button-1>", lambda e, c=cid: self._on_card_double(c))
                     w.bind("<Enter>", lambda e, c=cid: self._hover_flash_card(c, True))
                     w.bind("<Leave>", lambda e, c=cid: self._hover_flash_card(c, False))
                 self.card_btns[cid] = (f, t_lbl, d_lbl)
@@ -218,6 +222,13 @@ class FlashTab(tk.Frame):
                 self.fast_verify_hint.pack(fill="x", pady=(2, 4), after=self.bar)
             else:
                 self.fast_verify_hint.pack_forget()
+    def _on_card_double(self, cid):
+            # Doble clic = pulsar el boton del cajon: mismo flujo, mismas confirmaciones; nada nuevo y una sola vez.
+            if getattr(self, "busy", False) or not self._dbl_guard.allow(): return
+            self.select_card(cid)
+            if self.selected_card != cid: return
+            btn = self.btn_dl if card_action(cid) == "download" else self.btn_fl
+            if btn.state["enabled"] and btn.cmd: btn.cmd()
     def _hover_flash_card(self, cid, on):
             if cid == self.selected_card or cid not in self.card_btns: return
             c = THEMES.get(self.cfg.get("THEME", "dark"), THEMES["dark"])
@@ -526,6 +537,7 @@ class FlashTab(tk.Frame):
                 self.after(0, lambda m=str(ex): cb(1, m))
     def _run_flash_worker_inner(self, img, dev, mode_flag, cb, extra_args):
             import shutil, shlex
+            self._flash_mode = mode_flag
             if hasattr(self, "chk_fast_verify"):
                 self.after(0, lambda: self.chk_fast_verify.config(state="disabled"))
             v_args = (["--verify", "fast"] if (mode_flag != "--update" and getattr(self, "fast_verify_var", None) and self.fast_verify_var.get()) else []) + (extra_args or [])
@@ -629,6 +641,8 @@ class FlashTab(tk.Frame):
                         msg_u = self.tr("GUI_ERR_TOO_SMALL", "The selected drive is smaller than the PSBBN image. Use a larger drive.")
                     elif "geom_mismatch" in raw_m or "part3_missing" in raw_m:
                         msg_u = self.tr("GUI_ERR_GEOM", "The drive does not have a PSBBN structure compatible with a non-destructive update. Use a clean flash instead.")
+                    elif drive_gone(raw_m) or drive_gone(out):
+                        msg_u = self.tr(gone_message_key(getattr(self, "_flash_mode", "") == "--update"), "The drive stopped responding or was disconnected (code {rc}).").format(rc=rc)
                     elif "profile_mismatch" in raw_m:
                         msg_u = self.tr("GUI_ERR_PROFILE", "The selected image does not match the chosen PSBBN profile.")
                     elif raw_m:
