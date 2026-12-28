@@ -31,7 +31,7 @@ No incluyas datos personales ni imágenes con contenido con copyright en el info
 
 ## Supported versions / Versiones con soporte
 
-The latest release of each published line receives security fixes. Windows builds are pre-release until stated otherwise in `docs/WINDOWS.md`.
+The latest release of each published line receives security fixes. Windows builds are a preview until stated otherwise in `docs/WINDOWS.md`.
 
 ## Building from source / Compilar desde fuente
 

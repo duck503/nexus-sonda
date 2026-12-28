@@ -3,6 +3,24 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ·
 Versioning: [Semantic Versioning](https://semver.org/) (pre-releases: `-alpha.N` → `-beta.N` → `-rc.N`).
 
+## [Unreleased]
+
+## [0.5.0] — *Iris Tribute*
+
+First stable release of the 0.5 line. It contains everything listed under 0.5.0-rc1, rc2 and rc3 below, plus the changes in this section. Status: Linux is stable; `--update-sys` (update) is marked experimental in the interface; the Windows build ships inside the release as a preview and is not yet considered stable.
+
+### Added
+
+- **Third-party notices.** New `share/licenses/THIRD_PARTY_NOTICES.md` (shipped inside the programs, the Windows zip and the AppImage) listing what each binary carries and under which license, the PSXCore attribution (Danny Nunez, AFL-3.0) and the artwork and trademark notices. New `share/licenses/AFL-3.0.txt`: the complete AFL-3.0 text that `PSXCore-LICENSE.txt` refers to, which was missing. `tests/test_licenses.py` keeps the notices in step with the pinned packages.
+
+### Fixed
+
+- **Windows: an interrupted update no longer leaves the drive without a partition table.** While writing, Windows keeps the first 4096 bytes (the header) as zeros on the drive and seals it at the end; if the update was interrupted or failed, that header was not restored and the drive was left without a table (`UNKNOWN OR NON APA`) even though the data of Partition 3 was intact. `--update-sys` now keeps the original header when it opens the drive and puts it back if the update does not complete. Found on hardware (Ctrl+C at 36 %). Tests: `tests/test_rawdev_win32_sim.py::TestKeepHead`.
+- **Ctrl+C no longer shows a technical traceback.** Interrupting an operation (update or flash) from the command line now prints a short message (what was touched and what to repeat) and exits with code 130. The launcher no longer kills the writing process after 0.25 s: it lets it finish its cleanup. Tests: `tests/test_interrupt.py` and the SIGINT interruption of the lab test.
+- **Self-update no longer offers pre-releases to users of a stable version.** A stable version is only offered stable versions; users of a release candidate or beta still see pre-releases and the stable version that follows. A release marked as pre-release on GitHub counts as one. Pre-release numbers with two digits now sort correctly (`rc.10` after `rc.9`). Test: `tests/test_self_update_channel.py`.
+- **Self-update on Linux offered the wrong AppImage variant.** The update check took the first `.AppImage` of the release, so a user of the System AppImage could be offered the Portable one (and the other way round, depending on the order of the release's files). It now offers the variant in use, taken from the file name of the running AppImage (System if it cannot tell). Windows, the SHA-256 check and the download location are unchanged. Test: `tests/test_self_update_asset.py`.
+- **`--update-sys` on Linux: an interrupted update could leave Partition 3 with the wrong size in the partition table.** The first 4 KiB of the image (MBR and APA header) were written first and the drive's own Partition 3 entry was only put back at the end, so a cut, Ctrl+C, `SIGTERM` or I/O error in between left the entry with the image's much smaller size: the data was not overwritten, but the partition looked truncated and repeating the update did not repair it. The first 4 KiB are now kept in memory and written last, already with the drive's own entry (the Windows device already worked this way), so an interrupted update leaves the partition table and Partition 3 untouched and repeating the update completes it. Found with a loop-device simulation; not reported by any user. Linux only; flashing and Windows are unchanged.
+
 ## [0.5.0-rc3]
 
 ### Changed

@@ -60,7 +60,7 @@ chmod +x Nexus-Sonda-v*-x86_64.AppImage        # browsers strip the executable b
 
 ### Windows 11 (experimental preview)
 
-Windows builds are published **only as pre-releases** until the platform is promoted to stable.
+Windows builds are a **preview**: they ship inside the release, but are not yet considered stable.
 
 1. Download `Nexus-Sonda-vX.Y.Z-windows-x86_64.zip` and check it against `SHA256SUMS.txt`.
 2. Extract and run `nexus-sonda.exe` (UAC elevation is requested automatically). `nexus-sonda-cli.exe` is the same program as a console build, for terminals and scripts.
@@ -83,10 +83,10 @@ Full reference: **[docs/CLI.md](Nexus-Sonda/docs/CLI.md)** · Integrators: **[do
 
 ### Dependencies
 
-|             | Required                                                                                                                | Optional                                                                |
-|:----------- |:----------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------- |
-| **Linux**   | `python3`, `python3-tk`, `git`, `fdisk`/`sfdisk`, `exfatprogs` (`mkfs.exfat`), `parted`, `util-linux` (`lsblk`), `curl` | `p7zip-full` (`.7z`)                                                    |
-| **Windows** | none (self-contained `.exe`)                                                                                            | —                                                                       |
+|             | Required                                                                                                                | Optional             |
+|:----------- |:----------------------------------------------------------------------------------------------------------------------- |:-------------------- |
+| **Linux**   | `python3`, `python3-tk`, `git`, `fdisk`/`sfdisk`, `exfatprogs` (`mkfs.exfat`), `parted`, `util-linux` (`lsblk`), `curl` | `p7zip-full` (`.7z`) |
+| **Windows** | none (self-contained `.exe`)                                                                                            | —                    |
 
 ---
 
@@ -140,8 +140,8 @@ Details per release: [CHANGELOG.md](Nexus-Sonda/CHANGELOG.md).
 
 ### Special Thanks
 
-- **[dnunezx](https://github.com/dnunezx)** — Creator of **[PSBBN Nexus](https://github.com/Project-KOVA/psbbn-Nexus)** and **[Orbit LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)**, for the Nexus system architecture and for kindly welcoming this independent tool
-- **[ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames)** — PS2 scene coverage and news reports that sparked the initial inspiration for this tool, and were the starting point for making it cross-platform
+- **[dnunezx](https://github.com/dnunezx)** — Creator of **[PSBBN Nexus](https://github.com/Project-KOVA/psbbn-Nexus)** and **[Orbit LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)**, for the Nexus system architecture and for kindly welcoming this independent tool.
+- **[ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames)** — PS2 scene coverage and news reports that sparked the initial inspiration for this tool, and were the starting point for making it cross-platform.
 
 ### Ecosystem & Core Foundations
 
@@ -166,8 +166,6 @@ Nexus Sonda is a hobbyist community project maintained in spare time — thank y
 ---
 
 ## ⚖️ License & Legal Disclaimer
-
-## License & Legal Disclaimer
 
 - **Nexus Sonda** (this program): Copyright (C) 2026 duck503 and Nexus Sonda contributors.
   Licensed under the **MIT License** (see `LICENSE`).

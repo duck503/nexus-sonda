@@ -183,6 +183,53 @@ def _purge_residual_apa_signatures(raw_dev) -> None:
         raw_dev.seek(off)
         raw_dev.write_aligned(zero_64k)
     raw_dev.flush()
+class _HeldHead:
+    """Solo para --update-sys en Linux: guarda en memoria los primeros 4 KiB (MBR + cabecera APA) y no los escribe hasta el final.
+    Asi, si la actualizacion se interrumpe (Ctrl+C, corte, error de E/S), la tabla de particiones del disco sigue intacta y la
+    particion 3 no cambia de tamano; repetir la actualizacion la completa. Windows ya hace lo mismo dentro de su dispositivo."""
+    HEAD = 4096
+
+    def __init__(self, dev):
+        self._d = dev
+        self._head = bytearray(dev.read_at(0, self.HEAD))
+        self._pos = 0
+
+    def __getattr__(self, name):
+        return getattr(self._d, name)
+
+    def seek(self, offset):
+        self._pos = offset
+        self._d.seek(offset)
+
+    def write_aligned(self, data):
+        mv = memoryview(data)
+        n = len(mv)
+        if self._pos < self.HEAD:
+            take = min(self.HEAD - self._pos, n)
+            self._head[self._pos:self._pos + take] = mv[:take]
+            self._pos += take
+            mv = mv[take:]
+        if len(mv):
+            self._d.seek(self._pos)
+            self._d.write_aligned(mv)
+            self._pos += len(mv)
+        return n
+
+    def read_at(self, offset, size):
+        out = self._d.read_at(offset, size)
+        if offset < self.HEAD and out:
+            out = bytearray(out)
+            take = min(self.HEAD - offset, len(out))
+            out[:take] = self._head[offset:offset + take]
+            out = bytes(out)
+        return out
+
+    def seal(self):
+        self._d.seek(0)
+        self._d.write_aligned(bytes(self._head))
+        self._d.flush()
+
+
 def _verify_disk(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha: str, out_mode: str) -> str:
     try:
         return _dtr_verify(img_path, raw_dev, total_bytes, mode, img_sha, out_mode)
@@ -419,7 +466,8 @@ def main() -> None:
         _unmount_linux_partitions(dev, out_mode)
         if action == "update-sys":
             try:
-                with open_raw_device(dev, write=True, clean=False) as wdev:
+                with open_raw_device(dev, write=True, clean=False, keep_head=True) as wraw:
+                    wdev = _HeldHead(wraw) if os.name == "posix" else wraw
                     wrote_ok = False
                     try:
                         img_sha = _stream_write_and_hash(img, wdev, upd_bytes, out_mode)
@@ -432,6 +480,10 @@ def main() -> None:
                             wdev.seek(0)
                             wdev.write_aligned(sec0)
                             wdev.flush()
+                            if isinstance(wdev, _HeldHead):
+                                wdev.seal()
+                            if hasattr(wdev, "mark_complete"):
+                                wdev.mark_complete()      # Windows: sellar la cabecera nueva; sin esto se devuelve la original
             except SystemExit:
                 raise
             except Exception as ex:
@@ -585,5 +637,26 @@ def main() -> None:
                 print(f"[OK] Flashed {dev} ({profile}) | Checksum: {csum} | Image SHA256: {img_sha}")
     finally:
         shutil.rmtree(tmp_ext, ignore_errors=True)
+INTERRUPTED_RC = 130   # convencional para Ctrl+C (128 + SIGINT)
+
+
+def interrupted_message(argv) -> str:
+    """Mensaje corto tras una interrupcion; no hay datos tecnicos que el usuario tenga que leer."""
+    if "--update-sys" in argv:
+        return ("Interrupted. The data on your drive (Partition 3) was not touched, but the PSBBN system area is "
+                "only partly updated and the drive must NOT be used until you run the update again. "
+                "If the update cannot be completed, flash the drive again.")
+    return ("Interrupted. The drive is left incomplete: run the same operation again before using it.")
+
+
+def run_cli() -> None:
+    """Punto de entrada de la linea de comandos: una interrupcion (Ctrl+C / SIGINT) es una salida normal, no un fallo."""
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n" + interrupted_message(sys.argv[1:]), file=sys.stderr)
+        sys.exit(INTERRUPTED_RC)
+
+
 if __name__ == "__main__":
-    main()
+    run_cli()

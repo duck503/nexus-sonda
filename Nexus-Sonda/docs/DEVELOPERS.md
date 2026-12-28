@@ -183,7 +183,7 @@ Rules for callers that write through `rawdev` directly:
 * offsets and lengths are multiples of `512`; one call ≤ `8 MiB`;
 * on Windows, write calls are split into `64 KiB` transfers, flushed every `SONDA_FLUSH_MIB` MiB (default `8`);
 * only transient Win32 errors (`21`, `121`, `1110`, `1117`) are retried (delays `0.35 s`, `1 s`, `2.5 s`, re-seeking to the absolute offset); `1167`/`55` and unknown errors abort immediately;
-* Sector 0 is written **last**, at close, and only if no write failed.
+* Sector 0 is written **last**, at close, and only if no write failed. For a full flash an aborted run leaves the header zeroed (non-bootable). `--update-sys` opens the device with `keep_head=True` and calls `mark_complete()` when it finishes: if it does not complete, the **original** header is written back instead, so the partition table and the data in Partition 3 survive an interruption.
 
 ---
 

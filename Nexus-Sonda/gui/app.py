@@ -320,14 +320,7 @@ class SondaApp(tk.Tk):
 
     @staticmethod
     def _ver_key(v_str):
-        import re
-        v = v_str.strip().lstrip("vV")
-        base, _, pre = v.partition("-")
-        nums = tuple(int(x) for x in re.findall(r"\d+", base)) or (0,)
-        if not pre:
-            return (nums, 1, ())
-        pre_nums = tuple(int(x) for x in re.findall(r"\d+", pre))
-        return (nums, 0, (pre.lower(), pre_nums))
+        return ver_key(v_str)
 
     def _check_self_update(self, manual=False):
         import json, threading
@@ -350,10 +343,9 @@ class SondaApp(tk.Tk):
                             break
                     except Exception:
                         pass
-                valid_rels = [r for r in rels if r.get("tag_name")]
-                best_rel = max(valid_rels, key=lambda r: self._ver_key(str(r.get("tag_name", ""))), default=None)
+                best_rel = best_self_update(rels, self.ver)
                 best = str(best_rel.get("tag_name", "")).strip() if best_rel else ""
-                if best and self._ver_key(best) > self._ver_key(self.ver):
+                if best:
                     self._remote_tag = best
                     self._remote_rel = best_rel
                     lbl = "⬆  " + self.tr("GUI_UPD_AVAIL", "Update available: {tag}").format(tag=best)
@@ -377,12 +369,7 @@ class SondaApp(tk.Tk):
         html_url = rel.get("html_url") or f"{repo_url}/releases/tag/{tag}"
         appimg = os.environ.get("APPIMAGE", "")
         assets = rel.get("assets") or []
-        if os.name == "nt":
-            win_asset = next((a["name"] for a in assets if str(a.get("name", "")).lower().endswith((".exe", ".zip"))), "")
-            asset_name = win_asset or "nexus-sonda.exe"
-        else:
-            lin_asset = next((a["name"] for a in assets if str(a.get("name", "")).endswith(".AppImage")), "")
-            asset_name = lin_asset or f"Nexus-Sonda-{tag}-System-x86_64.AppImage"
+        asset_name = pick_self_update_asset(assets, tag, os.name == "nt", appimg)
         dl_url = f"{repo_url}/releases/download/{tag}/{asset_name}"
         dl_dir = Path.home() / "Downloads"
         dest_dir = dl_dir if dl_dir.is_dir() else (Path(appimg).resolve().parent if (appimg and Path(appimg).is_file()) else Path.home())

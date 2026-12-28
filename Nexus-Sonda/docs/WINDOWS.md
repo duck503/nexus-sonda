@@ -20,7 +20,7 @@
 4. **Volume lock & dismount** — every volume of the disk is locked and dismounted before raw writes; if a volume cannot be locked the operation aborts with `volume_lock_busy:<volume>:err=<winerr>` before anything is written.
 5. **Bounded, fragmented I/O** — `64 KiB` transfers (USB bridges advertise small maximum transfer sizes), `FlushFileBuffers` every `8 MiB` (`SONDA_FLUSH_MIB`).
 6. **Retry only what is safe** — transient errors (`21`, `121`, `1110`, `1117`) are retried up to three times with back-off after checking that the device is still present; `1167` (cable/adapter disconnected), `55` and unknown errors **abort at once**.
-7. **Sector 0 last** — the APA header is written at the very end and **only if every write succeeded**. An aborted flash leaves a non-bootable disk rather than a half-written bootable one.
+7. **Sector 0 last** — the APA header is written at the very end and **only if every write succeeded**. An aborted flash leaves a non-bootable disk rather than a half-written bootable one. `--update-sys` is the exception: the drive already holds a valid table and data to keep, so if the update is interrupted or fails the **original** header is put back and Partition 3 stays reachable (the PSBBN system area is then only partly updated: do not use the drive until you run the update again, or flash it again if that is not possible).
 8. **Read-back verification** — `--verify strict` (default) re-reads and hashes the whole written region; `fast` checks head and tail windows.
 
 ## 3. Known limitations
@@ -53,7 +53,7 @@ Only after the VHD run passes, repeat once on a **sacrificial** card/adapter you
 
 ## 5. Promotion criteria (experimental → beta → stable)
 
-Windows work continues in **v0.6.0 "LOI Protocol"**: `0.6.0-alpha.N` → `0.6.0-beta.N` → `0.6.0-rc.N` → `0.6.0`. v0.5.0 is the Linux-stable line; Windows builds are distributed **only as pre-releases** until the Stable gate is met.
+Windows work continues in **v0.6.0 "LOI Protocol"**: `0.6.0-alpha.N` → `0.6.0-beta.N` → `0.6.0-rc.N` → `0.6.0`. v0.5.0 is the Linux-stable line; Windows builds are a **preview** — shipped with each release but not considered stable — until the Stable gate is met.
 
 | Gate       | Requirement                                                                                                                                                                                      |
 |:---------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
