@@ -127,13 +127,28 @@ def interactive_menu() -> None:
         ans = input(f"Type YES to confirm {act} on {dev}: ").strip()
         if ans != "YES":
             sys.exit("Aborted by user.")
-        r = subprocess.run(_py_module_cmd(GD_BIN, [act, "--img", img, "--dev", dev, "--confirm", "--human"]))
-        sys.exit(r.returncode)
+        sys.exit(_run_child(_py_module_cmd(GD_BIN, [act, "--img", img, "--dev", dev, "--confirm", "--human"])))
 
 def _py_module_cmd(script_path: Path, extra_args: list[str]) -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, "--internal-run", script_path.stem, *extra_args]
     return [sys.executable, str(script_path), *extra_args]
+
+def _run_child(cmd, **kw) -> int:
+    """Ejecuta un hijo y espera a que termine por si mismo.
+
+    Con Ctrl+C la senal llega a este lanzador y al hijo a la vez. subprocess.run daria solo 0.25 s al hijo y despues lo
+    mataria con SIGKILL, antes de que termine de limpiar. Aqui el lanzador no reacciona a SIGINT y espera; el hijo decide.
+    """
+    import signal
+    # OJO: no SIG_IGN. Una senal ignorada se hereda al ejecutar el hijo y Python no instala su manejador de Ctrl+C
+    # si SIGINT ya viene ignorada: el hijo dejaria de poder cancelarse. Un manejador vacio se restablece al ejecutar.
+    old = signal.signal(signal.SIGINT, lambda *_a: None)
+    try:
+        rc = subprocess.run(cmd, **kw).returncode
+    finally:
+        signal.signal(signal.SIGINT, old)
+    return 128 + (-rc) if rc < 0 else rc
 
 for _st in (sys.stdout, sys.stderr):
     if _st is not None and hasattr(_st, "reconfigure"):
@@ -159,7 +174,7 @@ def main() -> None:
         if mod == "iris":
             import iris; iris.main()
         elif mod == "goldendisk":
-            import goldendisk; goldendisk.main()
+            import goldendisk; goldendisk.run_cli()
         elif mod == "fetch_release":
             import fetch_release; fetch_release.main()
         return
@@ -298,9 +313,9 @@ def main() -> None:
         if getattr(sys, "frozen", False):
             sys.argv = ["goldendisk.py", *args]
             import goldendisk
-            goldendisk.main()
+            goldendisk.run_cli()
             return
-        sys.exit(subprocess.run(_py_module_cmd(GD_BIN, list(args))).returncode)
+        sys.exit(_run_child(_py_module_cmd(GD_BIN, list(args))))
 
     print(f"Unknown option: {args[0]}", file=sys.stderr)
     print_help()

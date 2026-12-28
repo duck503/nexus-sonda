@@ -92,7 +92,7 @@ class FakeK32:
 
 
 class Win32SimBase(unittest.TestCase):
-    def open(self, fake, write=True):
+    def open(self, fake, write=True, **kw):
         self.fake = fake
         self.sleeps = []
         patches = [
@@ -109,7 +109,7 @@ class Win32SimBase(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        return rawdev.Win32RawDevice(r"\\.\PhysicalDrive9", write=write)
+        return rawdev.Win32RawDevice(r"\\.\PhysicalDrive9", write=write, **kw)
 
     @staticmethod
     def payload(n, seed=1):
@@ -210,3 +210,71 @@ class TestWin32Sim(Win32SimBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKeepHead(Win32SimBase):
+    """Actualizacion: si no termina, la cabecera ORIGINAL vuelve al disco (antes quedaba a cero y el disco, sin tabla)."""
+
+    HEAD = bytes((i * 3 + 5) & 0xFF for i in range(4096))
+
+    def disk(self):
+        f = FakeK32()
+        f.disk[:4096] = self.HEAD
+        f.disk[4096:8192] = b"\xAB" * 4096
+        return f
+
+    def write_partial(self, dev, n=2 * 1024 * 1024):
+        dev.seek(0)
+        data = self.payload(n, seed=9)
+        for off in range(0, n, rawdev.CHUNK_BYTES):
+            dev.write_aligned(data[off:off + rawdev.CHUNK_BYTES])
+        return data
+
+    def test_an_interrupted_update_puts_the_original_head_back(self):
+        fake = self.disk()
+        dev = self.open(fake, keep_head=True)
+        with self.assertRaises(KeyboardInterrupt):
+            with dev:
+                data = self.write_partial(dev)
+                self.assertEqual(bytes(fake.disk[:4096]), b"\x00" * 4096)   # durante la escritura la cabecera esta a cero
+                raise KeyboardInterrupt
+        self.assertEqual(bytes(fake.disk[:4096]), self.HEAD)
+        self.assertEqual(bytes(fake.disk[4096:len(data)]), data[4096:])      # el resto SI se escribio
+
+    def test_a_failed_update_puts_the_original_head_back_too(self):
+        fake = self.disk()
+        dev = self.open(fake, keep_head=True)
+        with self.assertRaises(RuntimeError):
+            with dev:
+                self.write_partial(dev)
+                raise RuntimeError("verification_failed")
+        self.assertEqual(bytes(fake.disk[:4096]), self.HEAD)
+
+    def test_a_completed_update_seals_the_new_head(self):
+        fake = self.disk()
+        dev = self.open(fake, keep_head=True)
+        with dev:
+            data = self.write_partial(dev)
+            dev.mark_complete()
+        self.assertEqual(bytes(fake.disk[:len(data)]), data)
+
+    def test_without_keep_head_an_abort_still_does_not_seal(self):
+        """El flasheo completo mantiene su comportamiento: un disco a medio escribir no parece valido."""
+        fake = self.disk()
+        dev = self.open(fake)
+        with self.assertRaises(RuntimeError):
+            with dev:
+                self.write_partial(dev)
+                raise RuntimeError("x")
+        self.assertEqual(bytes(fake.disk[:4096]), b"\x00" * 4096)
+
+    def test_if_the_device_is_gone_the_head_is_not_touched_again(self):
+        fake = self.disk()
+        dev = self.open(fake, keep_head=True)
+        with self.assertRaises(OSError):
+            with dev:
+                self.write_partial(dev, 1024 * 1024)
+                n_before = len(fake.writes)
+                dev._device_gone = True
+                raise OSError("gone")
+        self.assertEqual(len(fake.writes), n_before)

@@ -250,8 +250,11 @@ class Win32RawDevice(_BaseRawDevice):
     INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
     IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 
-    def __init__(self, path: str, write: bool = False, clean: bool = True, direct: bool = False):
+    def __init__(self, path: str, write: bool = False, clean: bool = True, direct: bool = False, keep_head: bool = False):
         super().__init__(path, write=write)
+        self._keep_head = bool(keep_head and write)   # actualizacion: si no se completa, la cabecera ORIGINAL vuelve al disco
+        self._orig_head = None
+        self._complete = False
         from .platform_win import (
             _set_win_autoplay_suppress,
             clean_disk_partitions,
@@ -288,6 +291,16 @@ class Win32RawDevice(_BaseRawDevice):
             dummy = wintypes.DWORD(0)
             # FSCTL_ALLOW_EXTENDED_DASD_IO = 0x00090083
             k32.DeviceIoControl(self.handle, 0x00090083, None, 0, None, 0, ctypes.byref(dummy), None)
+            if self._keep_head:
+                b_addr = ctypes.addressof(ctypes.c_char.from_buffer(self.buf))
+                self._seek_impl(0)
+                self._transfer(k32, False, b_addr, 4096, 0)
+                self._orig_head = bytes(self.mv[:4096])
+                self._seek_impl(0)     # el puntero del handle manda: dejarlo donde estaba al abrir
+
+    def mark_complete(self) -> None:
+        """Quien escribe avisa de que la operacion termino bien: al cerrar se sella la cabecera NUEVA."""
+        self._complete = True
 
     @property
     def size_bytes(self) -> int:
@@ -430,7 +443,20 @@ class Win32RawDevice(_BaseRawDevice):
                 try:
                     gone = bool(getattr(self, "_device_gone", False))
                     aborted = bool(getattr(self, "_aborted", False))
-                    if was_write and not gone and not aborted and getattr(self, "_deferred_head", None) is not None:
+                    if was_write and not gone and getattr(self, "_keep_head", False) and not self._complete and self._orig_head is not None:
+                        # actualizacion interrumpida o fallida: durante la escritura la cabecera esta a cero en el disco;
+                        # se devuelve la ORIGINAL (los datos de la particion 3 no se tocaron y la tabla sigue siendo valida)
+                        k32r = _win_k32()
+                        self._seek_impl(0)
+                        self.mv[:4096] = self._orig_head
+                        r_addr = ctypes.addressof(ctypes.c_char.from_buffer(self.buf))
+                        try:
+                            self._transfer(k32r, True, r_addr, 4096, 0)
+                            self.flush()
+                        except OSError as e:
+                            raise OSError(f"win32_head_restore_failed:{e}") from e
+                        self._deferred_head = None
+                    elif was_write and not gone and not aborted and getattr(self, "_deferred_head", None) is not None:
                         k32w = _win_k32()
                         self._seek_impl(0)
                         self.mv[:4096] = self._deferred_head
@@ -467,8 +493,8 @@ class Win32RawDevice(_BaseRawDevice):
                 self.buf = None
 
 
-def open_raw_device(path: str, write: bool = False, clean: bool = True, direct: bool = False):
+def open_raw_device(path: str, write: bool = False, clean: bool = True, direct: bool = False, keep_head: bool = False):
     """direct=True: lectura sin cache del sistema (Windows NO_BUFFERING; en Linux se usa drop_cache())."""
     if os.name == "nt":
-        return Win32RawDevice(path, write=write, clean=clean, direct=direct)
+        return Win32RawDevice(path, write=write, clean=clean, direct=direct, keep_head=keep_head)
     return PosixRawDevice(path, write=write)

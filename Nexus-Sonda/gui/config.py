@@ -195,3 +195,38 @@ def duck_say(msg: str) -> str:
         f"{B} ~   ~  ~{Y}`---'{B}~ ~ ~ ~ ~ ~  ~{R}\n"
     )
 
+
+def pick_self_update_asset(assets, tag, windows, appimage_path=""):
+    """Fichero de la release que ofrece la autoactualizacion. En Linux respeta la variante en uso (System o Portable), que sale del
+    nombre del AppImage en ejecucion; si no se sabe, System. En Windows, el primer .exe o .zip de la release."""
+    names = [str(a.get("name", "")) for a in (assets or [])]
+    if windows:
+        return next((n for n in names if n.lower().endswith((".exe", ".zip"))), "") or "nexus-sonda.exe"
+    want = "Portable" if "-Portable-" in (Path(appimage_path).name if appimage_path else "") else "System"
+    apps = [n for n in names if n.endswith(".AppImage")]
+    return next((n for n in apps if f"-{want}-" in n), apps[0] if apps else "") or f"Nexus-Sonda-{tag}-{want}-x86_64.AppImage"
+
+
+def ver_key(v_str):
+    """Clave de orden de una version: las estables van por encima de sus preliminares (0.5.0 > 0.5.0-rc3) y las preliminares se
+    ordenan por tipo (alpha < beta < rc) y por numero, tambien de dos cifras (rc.10 > rc.9)."""
+    import re
+    v = str(v_str).strip().lstrip("vV")
+    base, _, pre = v.partition("-")
+    nums = tuple(int(x) for x in re.findall(r"\d+", base)) or (0,)
+    if not pre:
+        return (nums, 1, ())
+    return (nums, 0, (re.sub(r"[\d.]+", "", pre).lower(), tuple(int(x) for x in re.findall(r"\d+", pre))))
+
+
+def best_self_update(rels, current_version):
+    """Release que ofrece la autoactualizacion, o None. Una version estable solo recibe ofertas de versiones estables; quien usa una
+    preliminar (alpha, beta, rc) ve tambien las preliminares. Una release marcada como preliminar en GitHub cuenta como tal."""
+    cur_pre = "-" in str(current_version).strip().lstrip("vV")
+
+    def is_pre(r):
+        return bool(r.get("prerelease")) or "-" in str(r.get("tag_name") or "").strip().lstrip("vV")
+
+    offered = [r for r in (rels or []) if isinstance(r, dict) and r.get("tag_name") and (cur_pre or not is_pre(r))]
+    best = max(offered, key=lambda r: ver_key(r["tag_name"]), default=None)
+    return best if best and ver_key(best["tag_name"]) > ver_key(current_version) else None

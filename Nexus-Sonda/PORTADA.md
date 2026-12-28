@@ -60,7 +60,7 @@ chmod +x Nexus-Sonda-v*-x86_64.AppImage        # browsers strip the executable b
 
 ### Windows 11 (experimental preview)
 
-Windows builds are published **only as pre-releases** until the platform is promoted to stable.
+Windows builds are a **preview**: they ship inside the release, but are not yet considered stable.
 
 1. Download `Nexus-Sonda-vX.Y.Z-windows-x86_64.zip` and check it against `SHA256SUMS.txt`.
 2. Extract and run `nexus-sonda.exe` (UAC elevation is requested automatically). `nexus-sonda-cli.exe` is the same program as a console build, for terminals and scripts.
@@ -83,10 +83,10 @@ Full reference: **[docs/CLI.md](docs/CLI.md)** · Integrators: **[docs/DEVELOPER
 
 ### Dependencies
 
-|             | Required                                                                                                                | Optional                                                                |
-|:----------- |:----------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------- |
-| **Linux**   | `python3`, `python3-tk`, `git`, `fdisk`/`sfdisk`, `exfatprogs` (`mkfs.exfat`), `parted`, `util-linux` (`lsblk`), `curl` | `p7zip-full` (`.7z`)                                                    |
-| **Windows** | none (self-contained `.exe`)                                                                                            | —                                                                       |
+|             | Required                                                                                                                | Optional             |
+|:----------- |:----------------------------------------------------------------------------------------------------------------------- |:-------------------- |
+| **Linux**   | `python3`, `python3-tk`, `git`, `fdisk`/`sfdisk`, `exfatprogs` (`mkfs.exfat`), `parted`, `util-linux` (`lsblk`), `curl` | `p7zip-full` (`.7z`) |
+| **Windows** | none (self-contained `.exe`)                                                                                            | —                    |
 
 ---
 
@@ -140,8 +140,8 @@ Details per release: [CHANGELOG.md](CHANGELOG.md).
 
 ### Special Thanks
 
-- **[dnunezx](https://github.com/dnunezx)** — Creator of **[PSBBN Nexus](https://github.com/Project-KOVA/psbbn-Nexus)** and **[Orbit LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)**, for official project endorsement and the Nexus system architecture.
-- **[ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames)** — PS2 scene coverage and news reports that sparked the initial inspiration for this tool.
+- **[dnunezx](https://github.com/dnunezx)** — Creator of **[PSBBN Nexus](https://github.com/Project-KOVA/psbbn-Nexus)** and **[Orbit LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)**, for the Nexus system architecture and for kindly welcoming this independent tool.
+- **[ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames)** — PS2 scene coverage and news reports that sparked the initial inspiration for this tool, and were the starting point for making it cross-platform.
 
 ### Ecosystem & Core Foundations
 
@@ -167,6 +167,16 @@ Nexus Sonda is a hobbyist community project maintained in spare time — thank y
 
 ## ⚖️ License & Legal Disclaimer
 
-- **Nexus Sonda:** Copyright (C) 2026 **Nexus Sonda Contributors**. Licensed under the **MIT License** (see `LICENSE`).
-- **PSBBN Nexus & third-party components:** Copyright (C) 2026 **Danny Nunez (`dnunezx`) and PSBBN-Nexus contributors**. Licensed under the **Academic Free License version 3.0 (AFL-3.0)**. Third-party tools retain their respective licenses (see `share/licenses/`).
-- **Trademarks & proprietary files:** *PlayStation*, *PlayStation 2* and *PlayStation Broadband Navigator* are trademarks of Sony Interactive Entertainment Inc. This is an independent community project with no affiliation with or endorsement from Sony or NASA. Icon inspired by NASA's Pioneer and Voyager missions. Nexus Sonda does not host or distribute proprietary Sony/PlayStation binaries. **Raw disk flashing erases all data on the selected target drive — use at your own risk.**
+- **Nexus Sonda** (this program): Copyright (C) 2026 duck503 and Nexus Sonda contributors.
+  Licensed under the **MIT License** (see `LICENSE`).
+- **PSXCore** (bundled files used to create the virtual PS1 memory cards and the PSXCore volume):
+  Copyright (C) 2026 **Danny Nunez (`dnunezx`)**. Licensed under the **Academic Free License v3.0**
+  (see `share/licenses/PSXCore-LICENSE.txt` and `share/licenses/AFL-3.0.txt`).
+  Nexus Sonda works with the **PSBBN Nexus** project by the same author; it is not part of that project.
+- **Other third-party components** (Python, Tcl/Tk, certifi and others) keep their own licenses.
+  See `share/licenses/THIRD_PARTY_NOTICES.md`.
+- **Trademarks & proprietary files:** *PlayStation*, *PlayStation 2* and *PlayStation Broadband Navigator*
+  are trademarks of Sony Interactive Entertainment Inc. This is an independent community project with no
+  affiliation with or endorsement from Sony or NASA. Icon inspired by NASA's Pioneer and Voyager missions.
+  Nexus Sonda does not host or distribute proprietary Sony/PlayStation binaries.
+- **Warning:** raw disk flashing erases all data on the selected target drive. Use at your own risk.
