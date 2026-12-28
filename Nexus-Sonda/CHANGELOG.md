@@ -18,10 +18,16 @@ Work towards 0.6.0 *LOI Protocol* (Windows towards stable). Internal alpha and b
 
 ### Changed
 
+- **Extra Resources cards highlight under the pointer**, with the same blue border as the cards of the flashing tab. The *PSBBN Nexus* card text is shorter ("Downloads the official PSBBN Nexus images and flashes them."). Tests: `tests/test_extras_hover.py`.
+
 - **The desktop icon is refreshed when it changes.** The copy used by the launcher (`~/.local/share/icons/...`) was replaced only if the file looked newer; it is now compared by content, uses a 256 px version, and the desktop icon cache is asked to refresh. A new logo shows up after the next run instead of keeping the old one.
 - **Sharper window icon.** The sidebar and window icons were made by dropping pixels from the 512 px logo, which looked jagged (more on Windows). Smooth pre-scaled versions (32 to 128 px) are now shipped in `share/icons/` and the right one is chosen from the screen scale (100 %, 150 %, 200 %). If they are missing the old behaviour is used. New module `gui/icon_sizes.py`, test `tests/test_icon_sizes.py`.
 
 - **The GUI explains a disconnection in plain words.** When the drive stops responding or is unplugged during a flash or an update (`[Errno 5] Input/output error`, `[Errno 19]`, Windows error 1167 or 55), the error window used to show the raw text (`dd_update_or_verify_failed:OSError:...`). It now says what happened, whether Partition 3 was touched, that the drive must not be used until the update is run again (or flashed again), and to try another USB port or cable. Texts in English, Spanish and Portuguese. Tests: `tests/test_flash_errors.py`.
+
+### Fixed
+
+- **Fix Trash and Create PSXCore only act on a Nexus drive.** If no Nexus drive was found they let you pick any folder, so on Windows they could clean or create files on the system drive (found in the alpha.1 Windows tests). Now a target is accepted only if it is not on the system volume, its volume is exFAT labelled NEXUS and its root has at least two of the PSBBN folders; otherwise nothing is changed and a message explains why. They always act on the root of the drive, never on a subfolder. New module `gui/nexus_target.py` (listed in the Windows build), tests `tests/test_nexus_target.py`. Fix Trash on Linux (`lib/notrash.sh`) already only worked on the mounted `nexus` volume.
 
 ## [0.5.0] — *Iris Tribute*
 

@@ -55,6 +55,7 @@ hiddenimports = [
     "dtr",
     "dryrun",
     "icon_sizes",
+    "nexus_target",
     "fetch_release",
     "uuid",
     "runpy",
