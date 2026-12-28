@@ -23,7 +23,17 @@ maintainer's own packaging script) are for development only and must not be uplo
 5. **Re-test the CI-built binaries.** A new build is a new binary: download the draft's `.exe`, check
    `nexus-sonda-cli.exe --version`, and repeat the affected tests from `testkit/` on sacrificable media
    (always check the disk number with `Get-Disk` before confirming).
-6. Edit the release notes, tick *pre-release* if it is a release candidate, and publish.
+6. Edit the release notes and publish. Tick *pre-release* only for a release candidate (`-rc.N`, `-beta.N`, `-alpha.N`);
+   a stable release (`v0.5.0`) is published as **Latest**, because the self-update only offers a stable version
+   to users of a stable version.
+
+## Withdrawing a bad release
+
+If a published release turns out to be bad (data loss, wrong disk, an image that does not boot):
+
+1. Edit the release and tick *pre-release* (or turn it back into a draft). Users of a stable version stop being offered it.
+2. Say so at the top of the release notes, with what is affected and what to do.
+3. Fix it in a new patch version (`v0.5.1`), never by moving or re-using the tag. Tags are protected for that reason.
 
 ## Verifying a download
 
