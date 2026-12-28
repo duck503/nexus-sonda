@@ -5,6 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LIC = ROOT / "share" / "licenses"
+# PORTADA.md is the cover page and it always travels with the project. README.md exists only in the working
+# copy: tools/despegar.sh generates the published README.md from PORTADA.md, so CI does not have it.
+FRONT_PAGES = [f for f in ("PORTADA.md", "README.md") if (ROOT / f).exists()]
 NOTICES = (LIC / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
 
 
@@ -40,33 +43,33 @@ def test_the_licenses_folder_stays_flat_because_the_packaging_copies_it_with_a_p
 
 
 def test_readme_and_portada_point_to_the_notices():
-    for f in ("README.md", "PORTADA.md"):
+    for f in FRONT_PAGES:
         assert "share/licenses/THIRD_PARTY_NOTICES.md" in (ROOT / f).read_text(encoding="utf-8"), f
 
 
 def test_the_copyright_holder_of_nexus_sonda_is_the_same_everywhere():
     holder = "duck503 and Nexus Sonda contributors"
     assert holder in (ROOT / "LICENSE").read_text(encoding="utf-8")
-    for f in ("README.md", "PORTADA.md"):
+    for f in FRONT_PAGES:
         t = (ROOT / f).read_text(encoding="utf-8")
         assert f"Copyright (C) 2026 {holder}" in t, f
         assert "Nexus Sonda Contributors" not in t, f
 
 
 def test_readme_says_psxcore_is_afl_and_nexus_sonda_is_mit():
-    t = (ROOT / "README.md").read_text(encoding="utf-8")
+    t = (ROOT / FRONT_PAGES[0]).read_text(encoding="utf-8")
     assert "MIT License" in t and "Academic Free License v3.0" in t
     assert "share/licenses/AFL-3.0.txt" in t and "share/licenses/PSXCore-LICENSE.txt" in t
 
 
 def test_the_readme_does_not_claim_an_official_endorsement_by_the_author_of_psbbn_nexus():
-    for f in ("README.md", "PORTADA.md"):
+    for f in FRONT_PAGES:
         t = (ROOT / f).read_text(encoding="utf-8")
         assert "official project endorsement" not in t, f
         assert "only as pre-releases" not in t, f
 
 
 def test_vizor_retrogames_is_credited_for_the_cross_platform_inspiration():
-    for f in ("README.md", "PORTADA.md"):
+    for f in FRONT_PAGES:
         t = (ROOT / f).read_text(encoding="utf-8")
         assert "ViZoR RetroGames" in t and "cross-platform" in t.split("ViZoR RetroGames", 1)[1][:400], f
