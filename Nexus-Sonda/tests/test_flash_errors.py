@@ -19,7 +19,9 @@ def test_other_ways_a_drive_disappears_are_recognised():
     for raw in ("dd_update_or_verify_failed:OSError:[Errno 19] No such device",
                 "dd_update_or_verify_failed:OSError:[Errno 6] No such device or address",
                 "win32_device_lost:off=123456:err=1167",
-                "win32_write_failed:0/65536:off=4096:err=55"):
+                "win32_write_failed:0/65536:off=4096:err=55",
+                # VHD desmontado al 47 % de una actualizacion en Windows (29 Dic 2026)
+                "win32_head_restore_failed:win32_write_failed:0/4096:off=0:err=433"):
         assert drive_gone(raw), raw
 
 

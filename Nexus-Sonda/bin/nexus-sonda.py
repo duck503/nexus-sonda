@@ -161,7 +161,7 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-if os.name == "nt" and any(x in sys.argv for x in ("--flash", "--flash-clean", "--flash-nexus", "--flash-custom", "--update", "--update-sys", "--fix-checksum")) and "--dry-run" not in sys.argv:
+if os.name == "nt" and any(x in sys.argv for x in ("--flash", "--flash-clean", "--flash-nexus", "--flash-custom", "--update", "--update-sys", "--fix-checksum")) and "--dry-run" not in sys.argv and "--internal-run" not in sys.argv:
     sys.stderr.write("[EXPERIMENTAL - Windows] WARNING: Irreversible data loss and physical media damage risk (microSD/USB/drive). Linux is strongly recommended for valuable drives.\n")
     sys.stderr.flush()
 

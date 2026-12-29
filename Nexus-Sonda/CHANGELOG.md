@@ -26,6 +26,8 @@ Work towards 0.6.0 *LOI Protocol* (Windows towards stable). Internal alpha and b
 - **The GUI explains a disconnection in plain words.** When the drive stops responding or is unplugged during a flash or an update (`[Errno 5] Input/output error`, `[Errno 19]`, Windows error 1167 or 55), the error window used to show the raw text (`dd_update_or_verify_failed:OSError:...`). It now says what happened, whether Partition 3 was touched, that the drive must not be used until the update is run again (or flashed again), and to try another USB port or cable. Texts in English, Spanish and Portuguese. Tests: `tests/test_flash_errors.py`.
 
 ### Fixed
+- **`--fix-checksum` on Windows** failed at the very end with `'_WinRawStreamAdapter' object has no attribute 'flush'` (present since 0.5.0, found on a VHD). The warning about experimental Windows support no longer prints twice.
+- The GUI now recognises Windows error 433 (`NO_SUCH_DEVICE`) as a disconnected drive and shows the plain-language message.
 
 - **Fix Trash and Create PSXCore only act on a Nexus drive.** If no Nexus drive was found they let you pick any folder, so on Windows they could clean or create files on the system drive (found in the alpha.1 Windows tests). Now a target is accepted only if it is not on the system volume, its volume is exFAT labelled NEXUS and its root has at least two of the PSBBN folders; otherwise nothing is changed and a message explains why. They always act on the root of the drive, never on a subfolder. New module `gui/nexus_target.py` (listed in the Windows build), tests `tests/test_nexus_target.py`. Fix Trash on Linux (`lib/notrash.sh`) already only worked on the mounted `nexus` volume.
 

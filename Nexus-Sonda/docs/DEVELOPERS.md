@@ -217,6 +217,19 @@ python3 -m pytest -q tests          # engine, i18n consistency, Win32 raw-I/O si
 
 > Policy: development tests on Windows run on a `.vhd`, never on a physical card or disk. A passing simulation does **not** prove behaviour with a given USB bridge.
 
+### How much to re-test after a change
+
+The **core** is everything on the write path: `lib/goldendisk.py`, `lib/iris.py` (the flash calls it as a subprocess to fix the checksum), `lib/ssr/*`, `lib/dtr.py`, `lib/exfat.py`, `lib/mbr.py`. Before changing a shared module, search for **who calls it**: a small change can affect more than it seems.
+
+| Level | What changed | What to run |
+|-------|--------------|-------------|
+| 1 | Documentation, tests, loose texts | CI only |
+| 2 | GUI, packaging (`.spec`, `hiddenimports`), build environment (Wine, PyInstaller, Python) | Build, then `--version`, `--dry-run`, open the GUI and one flash and one update on a VHD |
+| 3 | **Any** change in the core, even one line | The complete VHD matrix (flash, fix-checksum, update `fast` and `strict`) |
+| 4 | Behaviour of the write path (head handling, how the disk is opened, write order) | Full hardware validation, as for 0.5.0 |
+
+Before any release, test the whole GUI and the normal functions by hand, whatever the level.
+
 ---
 
 ## 7. Compatibility policy

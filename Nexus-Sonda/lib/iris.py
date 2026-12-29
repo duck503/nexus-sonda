@@ -44,6 +44,8 @@ class _WinRawStreamAdapter:
     r"""File-like sector-aligned adapter over ssr.open_raw_device for Windows \\.\PhysicalDriveN."""
     def __init__(self, path: str, write: bool = False):
         from ssr import open_raw_device
+        # Se deja el comportamiento validado de la 0.5.0 (con 'diskpart clean'): el flasheo y la actualizacion llaman a
+        # 'iris --fix-checksum' como subproceso, y quitarlo hizo fallar el flasheo en un VHD (29 Dic 2026, beta.1).
         self._dev = open_raw_device(path, write=write)
         self._pos = 0
         self.size = self._dev.size_bytes
@@ -53,6 +55,9 @@ class _WinRawStreamAdapter:
 
     def __exit__(self, exc_type, exc, tb):
         self._dev.close()
+
+    def flush(self) -> None:
+        self._dev.flush()
 
     def seek(self, offset: int, whence: int = 0) -> int:
         if whence == 0:
@@ -120,7 +125,8 @@ def baliza_fix_checksum(target: str, profile_override: str = "") -> dict:
     with _open_iris_target(target, "r+b") as f:
         f.write(sec0)
         f.flush()
-        os.fsync(f.fileno())
+        if hasattr(f, "fileno"):      # el adaptador de Windows escribe con WRITE_THROUGH y no tiene descriptor
+            os.fsync(f.fileno())
     return {"schema_version": 2, "status": "ok", "action": "fix-checksum", "profile": prof, "checksum": f"{csum:#010x}"}
 # ==============================================================================
 
