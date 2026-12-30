@@ -85,6 +85,7 @@ With `--json`, **progress is line-oriented on `stderr`** and **exactly one JSON 
 | :--- | :--- |
 | `STEP:EXTRACT_IMG` | Decompressing the source image |
 | `PROGRESS:<pct>%\|<done>/<total> MB` | Write progress (integer percent) |
+| `VERIFY_PROGRESS:<pct>%\|<done>/<total> MB` | Progress of the full read-back, only with `--verify strict` (integer percent, at most 101 lines, first `0%`, last `100%`). A separate prefix on purpose: `PROGRESS:` always means writing. Added in 0.6; ignore unknown prefixes |
 | `VERIFYING_HASH` | Read-back verification started |
 | `STEP:EXPAND_FORMAT` | Expanding Partition 3 and formatting exFAT |
 | `IO_EVENT:retry:<read\|write\|flush>:err=<winerr>:...` / `IO_EVENT:stall:<kind>:<secs>s:...` | Diagnostic lines (Windows): a transient I/O error was retried, or one operation took 1 s or more. At most 40 per run; ignore unknown lines |

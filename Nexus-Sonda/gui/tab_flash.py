@@ -586,6 +586,15 @@ class FlashTab(tk.Frame):
                 elif s == "STEP:FOLDERS_APA":
                     msg_f = self.tr("GUI_STEP_FOLDERS", "Creating PSBBN folders and verifying APA checksum...")
                     self.after(0, lambda m=msg_f: self.status_lbl.config(text=m))
+                elif s.startswith("VERIFY_PROGRESS:"):
+                    try:
+                        parts = s.split(":", 1)[1].split("|")
+                        val = float(parts[0].replace("%", "").strip())
+                        mb_info = f" ({parts[1].strip()})" if len(parts) > 1 else ""
+                        msg_p = self.tr("GUI_VERIFYING_PCT", "🛡️ Verifying drive: {pct}%").format(pct=int(val)) + mb_info
+                        self.after(0, lambda v=val, m=msg_p: (self.prog_var.set(v), self.status_lbl.config(text=m)))
+                    except ValueError:
+                        pass     # a malformed progress line must never stop the operation
                 elif s.startswith("PROGRESS:"):
                     parts = s.split(":", 1)[1].split("|")
                     val = float(parts[0].replace("%", "").strip())

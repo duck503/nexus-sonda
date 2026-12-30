@@ -229,6 +229,8 @@ $r = Get-Content out.json | ConvertFrom-Json
 if ($p.ExitCode -ne 0) { "failed: code=$($r.code) $($r.error_code)" }
 ```
 
+With `--verify strict` the engine also prints `VERIFY_PROGRESS:<pct>%|<done>/<total> MB` while it reads the drive back (a different prefix from the write progress, so existing parsers keep working). `--verify fast` prints none.
+
 **Python — parse the progress stream** (`PROGRESS:<pct>%|<done>/<total> MB` — `dtr.py` may print a space after `%|` — and `STEP:<name>`):
 
 ```python

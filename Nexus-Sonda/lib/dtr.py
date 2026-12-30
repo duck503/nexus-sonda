@@ -409,6 +409,16 @@ def _locate_mismatch(img_path: str, raw_dev, total_bytes: int) -> int:
             off += step
     return -1
 
+def _verify_progress(pct: int, done: int, total: int, out_mode: str) -> None:
+    """Progress of the full (strict) read-back. Its own prefix: PROGRESS: means "writing" to the GUI and to integrators."""
+    mb = f"{done // 1048576}/{total // 1048576} MB"
+    if out_mode == "human":
+        sys.stderr.write(f"\r      Verifying drive: {pct}% ({mb})")
+    else:
+        sys.stderr.write(f"VERIFY_PROGRESS:{pct}%|{mb}\n")
+    sys.stderr.flush()
+
+
 def verify_disk_raw(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha: str, out_mode: str = "human") -> str:
     sys.stderr.write(f"[1.5/4] Verifying written disk ({mode})...\n" if out_mode == "human" else "VERIFYING_HASH\n")
     sys.stderr.flush()
@@ -430,13 +440,25 @@ def verify_disk_raw(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha
         return "fast_verified"
     h = hashlib.sha256()
     checked = 0
-    while checked < total_bytes:
+    last_pct = -1
+    while True:
+        pct = int(checked * 100 / total_bytes) if total_bytes > 0 else 100
+        if pct != last_pct:      # at most 101 lines, so a stalled read is visible and a slow one is not silent
+            last_pct = pct
+            _verify_progress(pct, checked, total_bytes, out_mode)
+        if checked >= total_bytes:
+            break
         step = min(WRITE_CHUNK, total_bytes - checked)
         block = raw_dev.read_at(checked, step)
         if len(block) != step:
+            if out_mode == "human":
+                sys.stderr.write("\n")
             raise RuntimeError(f"verification_failed:short_read_off_{checked}_of_{total_bytes}")
         h.update(block)
         checked += step
+    if out_mode == "human":
+        sys.stderr.write("\n")
+        sys.stderr.flush()
     disk_sha = h.hexdigest()
     if disk_sha != img_sha:
         off = _locate_mismatch(img_path, raw_dev, total_bytes)
