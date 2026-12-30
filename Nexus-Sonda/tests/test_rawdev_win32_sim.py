@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Simulacion de Win32RawDevice SIN hardware (kernel32 falso, en memoria).
+"""Simulation of Win32RawDevice WITHOUT hardware (fake kernel32, in memory).
 
-Verifica la politica de I/O: escrituras <= 64 KiB, flush periodico, reintento
-solo de errores transitorios, aborto inmediato ante 1167/55 y que el sector 0
-no se selle cuando el disco se perdio. No sustituye a las pruebas en .vhd.
+Verifies the I/O policy: writes <= 64 KiB, periodic flush, retry
+only of transient errors, immediate abort on 1167/55 and that sector 0
+is not sealed when the disk was lost. It does not replace tests on .vhd.
 """
 import ctypes
 import sys
@@ -19,7 +19,7 @@ DISK = 24 * 1024 * 1024
 
 
 class FakeK32:
-    """Disco en bytearray + inyeccion de errores por numero de llamada."""
+    """Disk in a bytearray + error injection by call number."""
 
     def __init__(self, disk_size=DISK, write_errors=None, read_errors=None, flush_errors=None):
         self.disk = bytearray(disk_size)
@@ -34,7 +34,7 @@ class FakeK32:
         self._nw = self._nr = self._nf = 0
         self.CreateFileW = lambda *a: 1234   # funcion (admite .restype como ctypes)
 
-    # -- API usada por rawdev ------------------------------------------------
+    # -- API used by rawdev ------------------------------------------------
     def CloseHandle(self, h):
         return 1
 
@@ -125,7 +125,7 @@ class TestWin32Sim(Win32SimBase):
             dev.write_aligned(data[off:off + rawdev.CHUNK_BYTES])
         dev.close()
         self.assertLessEqual(max(n for _, n in self.fake.writes), 64 * 1024)
-        self.assertEqual(bytes(self.fake.disk[:len(data)]), data)   # incluye sector 0 sellado al cerrar
+        self.assertEqual(bytes(self.fake.disk[:len(data)]), data)   # includes sector 0, sealed on close
 
     def test_flush_is_periodic(self):
         dev = self.open(FakeK32())
@@ -144,7 +144,7 @@ class TestWin32Sim(Win32SimBase):
 
     def test_four_consecutive_transient_errors_abort(self):
         dev = self.open(FakeK32(write_errors={3: 21, 4: 21, 5: 21, 6: 21}))
-        dev.seek(0)                              # el cabezal (sector 0) queda diferido en memoria
+        dev.seek(0)                              # the head (sector 0) stays deferred in memory
         with self.assertRaises(OSError):
             dev.write_aligned(self.payload(1024 * 1024))
         self.assertEqual(self.sleeps, list(rawdev.RETRY_DELAYS))
@@ -195,7 +195,7 @@ class TestWin32Sim(Win32SimBase):
         dev._device_gone = True
         dev.close()
         dev2 = self.open(FakeK32(flush_errors={1: 1}))   # ERROR_INVALID_FUNCTION
-        dev2.flush()                                      # no debe lanzar
+        dev2.flush()                                      # must not raise
         dev2.close()
 
     def test_transient_read_error_is_retried(self):
@@ -213,7 +213,7 @@ if __name__ == "__main__":
 
 
 class TestKeepHead(Win32SimBase):
-    """Actualizacion: si no termina, la cabecera ORIGINAL vuelve al disco (antes quedaba a cero y el disco, sin tabla)."""
+    """Update: if it does not finish, the ORIGINAL header goes back to the disk (before, it was left zeroed and the disk had no table)."""
 
     HEAD = bytes((i * 3 + 5) & 0xFF for i in range(4096))
 
@@ -236,10 +236,10 @@ class TestKeepHead(Win32SimBase):
         with self.assertRaises(KeyboardInterrupt):
             with dev:
                 data = self.write_partial(dev)
-                self.assertEqual(bytes(fake.disk[:4096]), b"\x00" * 4096)   # durante la escritura la cabecera esta a cero
+                self.assertEqual(bytes(fake.disk[:4096]), b"\x00" * 4096)   # during the write the header is zero
                 raise KeyboardInterrupt
         self.assertEqual(bytes(fake.disk[:4096]), self.HEAD)
-        self.assertEqual(bytes(fake.disk[4096:len(data)]), data[4096:])      # el resto SI se escribio
+        self.assertEqual(bytes(fake.disk[4096:len(data)]), data[4096:])      # the rest WAS written
 
     def test_a_failed_update_puts_the_original_head_back_too(self):
         fake = self.disk()
@@ -259,7 +259,7 @@ class TestKeepHead(Win32SimBase):
         self.assertEqual(bytes(fake.disk[:len(data)]), data)
 
     def test_without_keep_head_an_abort_still_does_not_seal(self):
-        """El flasheo completo mantiene su comportamiento: un disco a medio escribir no parece valido."""
+        """A full flash keeps its behaviour: a half-written disk does not look valid."""
         fake = self.disk()
         dev = self.open(fake)
         with self.assertRaises(RuntimeError):

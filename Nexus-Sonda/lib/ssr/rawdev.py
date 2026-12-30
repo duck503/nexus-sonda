@@ -24,7 +24,7 @@ def _env_mib(name: str, default: int, lo: int = 1, hi: int = 64) -> int:
 
 
 def _env_kib(name: str, default: int, lo: int = 16, hi: int = 512) -> int:
-    """KiB por WriteFile; multiplo de 4 KiB. Tope 512 KiB (el limite que reportan los puentes probados)."""
+    """KiB per WriteFile; multiple of 4 KiB. Cap 512 KiB (the limit reported by the tested bridges)."""
     try:
         v = int(os.environ.get(name, "") or default)
     except ValueError:
@@ -32,18 +32,18 @@ def _env_kib(name: str, default: int, lo: int = 16, hi: int = 512) -> int:
     return (max(lo, min(hi, v)) // 4) * 4
 
 
-# Cada cuantos bytes escritos se fuerza un flush. Acota lo que queda pendiente en la cache del
-# puente USB/UAS (Windows) o del kernel (Linux). Ajustable sin recompilar: SONDA_FLUSH_MIB (1..64).
+# Every how many bytes written a flush is forced. Bounds what stays pending in the cache of the
+# USB/UAS bridge (Windows) or of the kernel (Linux). Adjustable without recompiling: SONDA_FLUSH_MIB (1..64).
 FLUSH_EVERY = _env_mib("SONDA_FLUSH_MIB", 8) * 1024 * 1024
-IO_STEP = 64 * 1024                     # maximo por ReadFile/WriteFile
-STALL_SECONDS = 1.0                     # una operacion mas lenta que esto se registra como IO_EVENT:stall
+IO_STEP = 64 * 1024                     # maximum per ReadFile/WriteFile
+STALL_SECONDS = 1.0                     # an operation slower than this is logged as IO_EVENT:stall
 _now = time.perf_counter
 _events = 0
 
 
 def _io_event(msg: str) -> None:
-    """Linea de diagnostico en stderr (aditiva en el contrato v2; los consumidores ignoran lo desconocido).
-    Acotada a 40 por ejecucion para no inundar el log."""
+    """Diagnostic line on stderr (additive in contract v2; consumers ignore what they do not know).
+    Limited to 40 per run so as not to flood the log."""
     global _events
     if _events >= 40:
         return
@@ -61,7 +61,7 @@ WIN_ERR_GONE = frozenset({55, 1167})                   # DEV_NOT_EXIST, DEVICE_N
 
 class _BaseRawDevice:
     def drop_cache(self) -> None:
-        """No-op por defecto; Linux invalida la cache de bloques (ver PosixRawDevice)."""
+        """No-op by default; Linux invalidates the block cache (see PosixRawDevice)."""
         return None
 
     def __init__(self, path: str, write: bool = False):
@@ -121,7 +121,7 @@ class _BaseRawDevice:
 
     def __exit__(self, exc_type, exc, tb):
         if exc_type is not None:
-            self._aborted = True   # escritura interrumpida: no sellar el sector 0
+            self._aborted = True   # interrupted write: do not seal sector 0
         self.close()
 
 
@@ -134,7 +134,7 @@ class PosixRawDevice(_BaseRawDevice):
         if write:
             try:
                 if stat.S_ISBLK(os.stat(path).st_mode):
-                    flags |= os.O_EXCL   # bloque: falla con EBUSY si esta montado o reclamado; impide automontajes durante el volcado
+                    flags |= os.O_EXCL   # block device: fails with EBUSY if mounted or claimed; prevents automounts during the dump
             except OSError:
                 pass
         self.fd = os.open(path, flags)
@@ -161,7 +161,7 @@ class PosixRawDevice(_BaseRawDevice):
             try:
                 chunk = os.read(self.fd, size - total)
             except OSError as e:
-                # EIO transitorio (p.ej. reset UAS del kernel): leer es idempotente, se puede reintentar.
+                # Transient EIO (e.g. kernel UAS reset): reading is idempotent, it can be retried.
                 if e.errno != errno.EIO or retries >= 2:
                     raise
                 retries += 1
@@ -183,12 +183,12 @@ class PosixRawDevice(_BaseRawDevice):
             total += n
         self._since_flush = getattr(self, "_since_flush", 0) + total
         if self._since_flush >= FLUSH_EVERY:
-            self.flush()   # un fallo de fsync NO se reintenta: aborta
+            self.flush()   # an fsync failure is NOT retried: it aborts
             self._since_flush = 0
         return total
 
     def drop_cache(self) -> None:
-        """Invalida la cache de bloques del dispositivo (BLKFLSBUF) para que las lecturas salgan del medio."""
+        """Invalidate the block cache of the device (BLKFLSBUF) so that reads come from the medium."""
         try:
             import fcntl
             fcntl.ioctl(self.fd, 0x1261, 0)   # BLKFLSBUF
@@ -252,7 +252,7 @@ class Win32RawDevice(_BaseRawDevice):
 
     def __init__(self, path: str, write: bool = False, clean: bool = True, direct: bool = False, keep_head: bool = False):
         super().__init__(path, write=write)
-        self._keep_head = bool(keep_head and write)   # actualizacion: si no se completa, la cabecera ORIGINAL vuelve al disco
+        self._keep_head = bool(keep_head and write)   # update: if it does not complete, the ORIGINAL header goes back to the disk
         self._orig_head = None
         self._complete = False
         from .platform_win import (
@@ -272,7 +272,7 @@ class Win32RawDevice(_BaseRawDevice):
         self.vol_handles = lock_and_dismount_disk_volumes(self.disk_num) if write else []
         k32 = _win_k32(); k32.CreateFileW.restype = wintypes.HANDLE
         access = (self.GENERIC_READ | self.GENERIC_WRITE) if write else self.GENERIC_READ
-        # direct=True (solo lectura): NO_BUFFERING, la lectura sale del medio y no de la cache del sistema
+        # direct=True (read-only): NO_BUFFERING, the read comes from the medium and not from the system cache
         flags = self.FILE_FLAG_WRITE_THROUGH if write else (self.FILE_FLAG_NO_BUFFERING if direct else 0)
         self.handle = k32.CreateFileW(
             path,
@@ -296,10 +296,10 @@ class Win32RawDevice(_BaseRawDevice):
                 self._seek_impl(0)
                 self._transfer(k32, False, b_addr, 4096, 0)
                 self._orig_head = bytes(self.mv[:4096])
-                self._seek_impl(0)     # el puntero del handle manda: dejarlo donde estaba al abrir
+                self._seek_impl(0)     # the handle's pointer rules: leave it where it was when opened
 
     def mark_complete(self) -> None:
-        """Quien escribe avisa de que la operacion termino bien: al cerrar se sella la cabecera NUEVA."""
+        """The writer signals that the operation ended well: on close the NEW header is sealed."""
         self._complete = True
 
     @property
@@ -328,8 +328,8 @@ class Win32RawDevice(_BaseRawDevice):
         if not ok:
             raise OSError(f"win32_seek_failed:{offset}")
 
-    # Maximo por WriteFile (puentes USB-SD / USB3-SATA). Por defecto 64 KiB; SONDA_XFER_KIB solo para experimentos.
-    last_call_max = 0.0   # llamada WriteFile/ReadFile mas lenta desde que se puso a 0 (diagnostico)
+    # Maximum per WriteFile (USB-SD / USB3-SATA bridges). 64 KiB by default; SONDA_XFER_KIB only for experiments.
+    last_call_max = 0.0   # slowest WriteFile/ReadFile call since it was set to 0 (diagnostics)
     WRITE_STEP = _env_kib("SONDA_XFER_KIB", IO_STEP // 1024) * 1024
 
     def _device_alive(self, k32) -> bool:
@@ -344,10 +344,10 @@ class Win32RawDevice(_BaseRawDevice):
         return bool(ok), ctypes.get_last_error(), wrote.value
 
     def _transfer(self, k32, is_write: bool, addr: int, n: int, abs_off: int) -> int:
-        """Una lectura/escritura de <=64 KiB. Reintenta SOLO errores transitorios (lista blanca),
-        con espera creciente, comprobando que el disco sigue vivo y reposicionando al offset
-        absoluto (repetir el mismo bloque en el mismo offset es idempotente).
-        1167/55 (desconectado) y cualquier error desconocido abortan de inmediato."""
+        """One read/write of <=64 KiB. Retries ONLY transient errors (allow-list),
+        with growing waits, checking that the disk is still alive and repositioning to the
+        absolute offset (repeating the same block at the same offset is idempotent).
+        1167/55 (disconnected) and any unknown error abort immediately."""
         fn = k32.WriteFile if is_write else k32.ReadFile
         tag = "write" if is_write else "read"
         t0 = _now()
@@ -356,7 +356,7 @@ class Win32RawDevice(_BaseRawDevice):
             ok = fn(self.handle, ctypes.c_void_p(addr), n, ctypes.byref(got), None)
             err = 0 if ok else ctypes.get_last_error()
             if ok:
-                if is_write and got.value != n:   # escritura parcial sin error: no recuperable con seguridad
+                if is_write and got.value != n:   # partial write without an error: not safely recoverable
                     raise OSError(f"win32_write_failed:{got.value}/{n}:off={abs_off}:err=0")
                 dt = _now() - t0
                 if dt > self.last_call_max:
@@ -395,7 +395,7 @@ class Win32RawDevice(_BaseRawDevice):
                 _io_event(f"retry:flush:err={err}:attempt={attempt + 1}")
                 time.sleep(RETRY_DELAYS[attempt])
                 continue
-            return   # flush no soportado por el puente (p.ej. ERROR_INVALID_FUNCTION): WRITE_THROUGH ya cubre
+            return   # flush not supported by the bridge (e.g. ERROR_INVALID_FUNCTION): WRITE_THROUGH already covers it
 
     def _read_impl(self, size: int) -> int:
         k32 = _win_k32()
@@ -427,7 +427,7 @@ class Win32RawDevice(_BaseRawDevice):
                 self._flush_checked(k32)
                 self._since_flush = 0
         except OSError:
-            self._aborted = True   # disco parcial: close() NO debe sellar el sector 0
+            self._aborted = True   # partial disk: close() must NOT seal sector 0
             raise
         return size
 
@@ -444,8 +444,8 @@ class Win32RawDevice(_BaseRawDevice):
                     gone = bool(getattr(self, "_device_gone", False))
                     aborted = bool(getattr(self, "_aborted", False))
                     if was_write and not gone and getattr(self, "_keep_head", False) and not self._complete and self._orig_head is not None:
-                        # actualizacion interrumpida o fallida: durante la escritura la cabecera esta a cero en el disco;
-                        # se devuelve la ORIGINAL (los datos de la particion 3 no se tocaron y la tabla sigue siendo valida)
+                        # interrupted or failed update: during the write the header is zero on the disk;
+                        # the ORIGINAL goes back (the data of partition 3 was not touched and the table is still valid)
                         k32r = _win_k32()
                         self._seek_impl(0)
                         self.mv[:4096] = self._orig_head
@@ -494,7 +494,7 @@ class Win32RawDevice(_BaseRawDevice):
 
 
 def open_raw_device(path: str, write: bool = False, clean: bool = True, direct: bool = False, keep_head: bool = False):
-    """direct=True: lectura sin cache del sistema (Windows NO_BUFFERING; en Linux se usa drop_cache())."""
+    """direct=True: read without the system cache (Windows NO_BUFFERING; on Linux drop_cache() is used)."""
     if os.name == "nt":
         return Win32RawDevice(path, write=write, clean=clean, direct=direct, keep_head=keep_head)
     return PosixRawDevice(path, write=write)

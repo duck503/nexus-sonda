@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ctrl+C: mensaje corto en vez de un volcado, codigo 130, y el lanzador deja terminar al hijo (no lo mata a los 0.25 s)."""
+"""Ctrl+C: short message instead of a dump, code 130, and the launcher lets the child finish (it does not kill it at 0.25 s)."""
 import io
 import os
 import signal
@@ -62,7 +62,7 @@ def test_every_entry_point_uses_run_cli_and_the_launcher_waits_for_the_child():
 
 @posix_only
 def test_the_launcher_lets_a_slow_child_finish_its_cleanup_after_ctrl_c(tmp_path):
-    """subprocess.run mataria al hijo a los 0.25 s: aqui el hijo tarda 1.2 s en limpiar y debe terminar."""
+    """subprocess.run would kill the child at 0.25 s: here the child takes 1.2 s to clean up and must finish."""
     child = tmp_path / "child.py"
     marker = tmp_path / "cleaned"
     child.write_text(textwrap.dedent(f"""
@@ -86,7 +86,7 @@ def test_the_launcher_lets_a_slow_child_finish_its_cleanup_after_ctrl_c(tmp_path
     p = subprocess.Popen([sys.executable, str(harness)], stdout=subprocess.PIPE, text=True, start_new_session=True)
     try:
         assert p.stdout.readline().strip() == "ready"
-        os.killpg(p.pid, signal.SIGINT)      # como Ctrl+C: llega al lanzador y al hijo
+        os.killpg(p.pid, signal.SIGINT)      # like Ctrl+C: it reaches the launcher and the child
         rc = p.wait(timeout=20)
     finally:
         if p.poll() is None:
@@ -96,8 +96,8 @@ def test_the_launcher_lets_a_slow_child_finish_its_cleanup_after_ctrl_c(tmp_path
 
 
 def test_the_update_asks_for_keep_head_and_marks_the_write_complete_only_after_restoring_the_partition_3_entry():
-    """Windows: sin mark_complete la cabecera nueva nunca se sella (la actualizacion buena quedaria con la original);
-    sin keep_head una actualizacion interrumpida deja la cabecera a cero."""
+    """Windows: without mark_complete the new header is never sealed (a good update would end up with the original);
+    without keep_head an interrupted update leaves the header zeroed."""
     s = (ROOT / "lib" / "goldendisk.py").read_text(encoding="utf-8")
     assert s.count("open_raw_device(dev, write=True, clean=False, keep_head=True)") == 1
     i = s.index("restore_mbr_partition3(sec0, d_p3_s, d_p3_sz, d_p3_tp)")

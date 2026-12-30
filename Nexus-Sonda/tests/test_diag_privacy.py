@@ -1,4 +1,4 @@
-"""--diag no debe publicar el nombre de usuario (puntos de montaje y rutas de entorno)."""
+"""--diag must not publish the user name (mount points and environment paths)."""
 import os
 import sys
 import tempfile

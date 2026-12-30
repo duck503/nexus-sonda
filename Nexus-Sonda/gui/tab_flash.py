@@ -6,6 +6,7 @@ import config
 from config import *
 from widgets import PillButton, RoundedCard, RoundedProgress, make_pill_btn
 from flash_errors import drive_gone, gone_message_key
+from worker_safety import run_safely, ask_in_main, read_json_or
 from card_actions import OnceGuard, card_action
 from workers import check_disk_fit as _check_fit, open_terminal, prompt_sudo_password, popen_elevated, pick_file, resolve_custom_iris_plan, extract_hybrid_archive, remove_extracted, scan_physical_drives_labels, iris_detect_target, sync_nexus_editions_bg, prep_dl_nexus_worker, prompt_keep_downloaded_image, ask_inline_confirm
 class FlashTab(tk.Frame):
@@ -17,9 +18,9 @@ class FlashTab(tk.Frame):
     def __getattr__(self, k): return getattr(self.app, k)
     @property
     def busy(self):
-        # Desde Python 3.13 todos los widgets de Tk tienen un metodo propio llamado "busy": __getattr__ solo se usa si el
-        # atributo NO existe, asi que sin esto "self.busy" seria ese metodo (siempre verdadero) y los cajones, el
-        # boton de refrescar y los demas controles se creerian ocupados para siempre.
+        # Since Python 3.13 every Tk widget has its own method called "busy": __getattr__ is only used if the
+        # attribute does NOT exist, so without this "self.busy" would be that method (always true) and the cards, the
+        # refresh button and the other controls would think they are busy forever.
         return bool(self.app.busy)
     def _build_flash_page(self):
             p = self
@@ -41,7 +42,8 @@ class FlashTab(tk.Frame):
                 d_lbl = tk.Label(left, text=desc, font=("Sans", 9), anchor="w")
                 t_lbl.pack(fill="x"); d_lbl.pack(fill="x")
                 pf = ROOT_DIR / ("share/profiles/nexus.json" if cid == "universal" else f"share/profiles/{cid}.json")
-                eds = json.loads(pf.read_text()).get("editions", []) if pf.exists() else []
+                eds = (read_json_or(pf, {}) or {}).get("editions", []) if pf.exists() else []
+                if not isinstance(eds, list) or not all(isinstance(e, dict) and "label" in e and "id" in e for e in eds): eds = []
                 if eds:
                     self.ed_map = {e["label"]: e["id"] for e in eds}; self.nexus_ed_var.set(eds[0]["id"])
                     self.ed_lbl_var = tk.StringVar(value=eds[0]["label"])
@@ -119,7 +121,7 @@ class FlashTab(tk.Frame):
             self.after(10, lambda: (self.select_card(None), self._on_toggle_fast_verify()))
 
     def _open_repo(self):
-            """Abre el repositorio oficial de la tarjeta seleccionada (la tarjeta Nexus es 'universal', su clave es 'nexus')."""
+            """Open the official repository of the selected card (the Nexus card is 'universal', its key is 'nexus')."""
             import webbrowser
             key = {"universal": "nexus"}.get(self.selected_card or "definitive", self.selected_card or "definitive")
             try:
@@ -229,7 +231,7 @@ class FlashTab(tk.Frame):
             else:
                 self.fast_verify_hint.pack_forget()
     def _on_card_double(self, cid):
-            # Doble clic = pulsar el boton del cajon: mismo flujo, mismas confirmaciones; nada nuevo y una sola vez.
+            # Double click = press the card's button: same flow, same confirmations; nothing new, and only once.
             if getattr(self, "busy", False) or not self._dbl_guard.allow(): return
             self.select_card(cid)
             if self.selected_card != cid: return
@@ -389,7 +391,21 @@ class FlashTab(tk.Frame):
             self._set_busy(True); self.status_lbl.config(text=self.tr("GUI_CHECKING_CACHE", "Checking cache and version..."))
             threading.Thread(target=self._prep_dl_nexus, args=(sel_drv, dev, "--flash-nexus"), daemon=True).start()
     def _prep_dl_nexus(self, sel_drv, dev, mode_flag="--flash-nexus"):
-        prep_dl_nexus_worker(self, sel_drv, dev, mode_flag)
+        run_safely(self, prep_dl_nexus_worker, self, sel_drv, dev, mode_flag, log=self.log, on_error=self._worker_failed)
+    def _worker_failed(self, msg):
+            """A background thread died: release the window and say plainly whether a drive was already being written."""
+            wrote = bool(getattr(self.app, "writing", False))
+            self.app.writing = False
+            self._set_busy(False)
+            try:
+                self.select_card(self.selected_card)
+            except Exception:
+                pass
+            self.status_lbl.config(text=self.tr("GUI_WORKER_ERR_STATUS", "Error: the operation stopped."))
+            key, fb = (("GUI_WORKER_ERR_WROTE", "The operation stopped unexpectedly while a drive was being written:\n{err}\n\nDo not use that drive as it is: repeat the flash or the update.")
+                       if wrote else
+                       ("GUI_WORKER_ERR_SAFE", "The operation stopped unexpectedly before anything was written to a drive:\n{err}\n\nYou can try again."))
+            messagebox.showerror(self.tr("GUI_WORKER_ERR_T", "Nexus Sonda — Error"), self.tr(key, fb).format(err=msg), parent=self.app)
     def _hotplug_watch(self):
         try:
             if not getattr(self, "busy", False) and not getattr(self, "_scanning_drives", False) and getattr(self.app, "active_page", "flash") == "flash":
@@ -460,8 +476,8 @@ class FlashTab(tk.Frame):
             if tmp:
                 remove_extracted(tmp)
     def _inspect_hybrid_archive(self, img):
-            """Imagen hibrida dentro de un comprimido: se descomprime a un temporal, se vuelve a pasar Iris sobre el .img y se
-            devuelve (img_extraida, det) o None si falla. El temporal se borra al terminar el flasheo o al cancelar."""
+            """Hybrid image inside an archive: it is extracted to a temporary file, Iris looks at the .img again and
+            returns (extracted_img, det) or None on failure. The temporary file is deleted when the flash ends or is cancelled."""
             self._set_busy(True)
             self.status_lbl.config(text=self.tr("GUI_EXTRACT_INSPECT", "📦 Hybrid image inside an archive: decompressing it to look at its folders..."))
             box = {}
@@ -541,19 +557,20 @@ class FlashTab(tk.Frame):
                 self._run_flash_worker_inner(img, dev, mode_flag, cb, extra_args)
             except Exception as ex:
                 self.after(0, lambda m=str(ex): cb(1, m))
+            finally:
+                self.app.writing = False
     def _run_flash_worker_inner(self, img, dev, mode_flag, cb, extra_args):
             import shutil, shlex
             self._flash_mode = mode_flag
             if hasattr(self, "chk_fast_verify"):
                 self.after(0, lambda: self.chk_fast_verify.config(state="disabled"))
             v_args = (["--verify", "fast"] if (mode_flag != "--update" and getattr(self, "fast_verify_var", None) and self.fast_verify_var.get()) else []) + (extra_args or [])
-            pw_box = [None]; ev = threading.Event()
-            self.after(80, lambda: (pw_box.__setitem__(0, prompt_sudo_password(self.app, self.tr("GUI_SUDO_PROMPT", "Administrator privileges (sudo) are required to write to {dev}. Enter your user password:").format(dev=dev))), ev.set()))
-            ev.wait()
-            if pw_box[0] is None:
+            pw = ask_in_main(self, lambda: prompt_sudo_password(self.app, self.tr("GUI_SUDO_PROMPT", "Administrator privileges (sudo) are required to write to {dev}. Enter your user password:").format(dev=dev)))
+            if pw is None:
                 self.after(0, lambda: cb(126, '{"status":"cancelled"}'))
                 return
-            proc = popen_elevated(([__import__('sys').executable, mode_flag, "--img", img, "--dev", dev] if getattr(__import__('sys'), 'frozen', False) else [__import__('sys').executable, str(SONDA_PY), mode_flag, "--img", img, "--dev", dev]) + v_args + ["--confirm", "--json"], pw_box[0])
+            self.app.writing = True      # from here until the process ends the window must not be closed
+            proc = popen_elevated(([__import__('sys').executable, mode_flag, "--img", img, "--dev", dev] if getattr(__import__('sys'), 'frozen', False) else [__import__('sys').executable, str(SONDA_PY), mode_flag, "--img", img, "--dev", dev]) + v_args + ["--confirm", "--json"], pw)
             for line in iter(proc.stderr.readline, ""):
                 s = line.strip()
                 if s == "STEP:EXTRACT_IMG":
@@ -649,6 +666,10 @@ class FlashTab(tk.Frame):
                         msg_u = self.tr("GUI_ERR_GEOM", "The drive does not have a PSBBN structure compatible with a non-destructive update. Use a clean flash instead.")
                     elif drive_gone(raw_m) or drive_gone(out):
                         msg_u = self.tr(gone_message_key(getattr(self, "_flash_mode", "") == "--update"), "The drive stopped responding or was disconnected (code {rc}).").format(rc=rc)
+                    elif "template_not_found" in raw_m or "template_unreadable" in raw_m:
+                        msg_u = self.tr("GUI_ERR_TEMPLATE_BAD", "The exFAT template file is missing or damaged. Nothing was written to the drive.")
+                    elif "profile_unreadable" in raw_m:
+                        msg_u = self.tr("GUI_ERR_PROFILE_BAD", "A profile file of the program is damaged. Nothing was written to the drive. Reinstall Nexus Sonda and try again.")
                     elif "profile_mismatch" in raw_m:
                         msg_u = self.tr("GUI_ERR_PROFILE", "The selected image does not match the chosen PSBBN profile.")
                     elif raw_m:

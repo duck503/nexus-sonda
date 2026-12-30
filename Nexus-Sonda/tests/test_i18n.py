@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Consistencia de traducciones: mismas claves en en/es/pt, sin multilinea rota,
-placeholders identicos y toda clave usada con tr() definida en los tres idiomas."""
+"""Translation consistency: same keys in en/es/pt, no broken multiline,
+identical placeholders and every key used with tr() defined in the three languages."""
 import ast
 import re
 import sys

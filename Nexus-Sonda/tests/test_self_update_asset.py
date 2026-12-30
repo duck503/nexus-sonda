@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""La autoactualizacion ofrece el fichero de SU variante: quien usa el AppImage System no debe recibir el Portable (y al reves)."""
+"""Self-update offers the file of ITS variant: whoever uses the System AppImage must not receive the Portable (and vice versa)."""
 import sys
 from pathlib import Path
 

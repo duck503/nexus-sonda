@@ -22,7 +22,7 @@ def _exfat_name_hash(name: str) -> int:
     h = 0
     for b in up:
         h = (((h & 1) << 15) | (h >> 1)) + b
-        h &= 0xFFFF   # la especificacion exFAT usa UInt16: se trunca en CADA paso, no solo al final
+        h &= 0xFFFF   # the exFAT specification uses UInt16: truncate at EVERY step, not only at the end
     return h
 
 
@@ -32,7 +32,7 @@ def _exfat_entry_checksum(entries: bytes) -> int:
         if idx in (2, 3):
             continue
         csum = (((csum & 1) << 15) | (csum >> 1)) + b
-        csum &= 0xFFFF   # UInt16 en cada paso: con 0xFFFFFFFF el acarreo se colaba en la rotacion (~7 % de los formateos)
+        csum &= 0xFFFF   # UInt16 at every step: with 0xFFFFFFFF the carry leaked into the rotation (~7 % of the formats)
     return csum
 
 
@@ -302,11 +302,11 @@ import os
 from pathlib import Path
 from .mbr import read_mbr_partition3
 
-# --- Lectura del arbol de carpetas de un volumen exFAT existente --------------------------------------
-# Lector con seek directo: lee el sector de arranque y despues solo los clusters de cada carpeta, siguiendo
-# la cadena del FAT (o el rango contiguo si la carpeta usa NoFatChain). No depende del tamano del volumen
-# (el montón de clusters puede empezar a decenas de MiB del inicio) ni de que cada carpeta quepa en un cluster.
-# Acotado: nunca lee mas de TREE_MAX_READ_MIB ni recorre mas de TREE_MAX_DIRS carpetas.
+# --- Reading the folder tree of an existing exFAT volume --------------------------------------
+# Reader with direct seek: reads the boot sector and then only the clusters of each folder, following
+# the FAT chain (or the contiguous range if the folder uses NoFatChain). It does not depend on the volume size
+# (the cluster heap can start tens of MiB from the beginning) nor on each folder fitting in one cluster.
+# Bounded: never reads more than TREE_MAX_READ_MIB nor walks more than TREE_MAX_DIRS folders.
 TREE_MAX_DIRS = 4096
 TREE_MAX_DEPTH = 16
 TREE_MAX_DIR_CLUSTERS = 256
@@ -320,11 +320,11 @@ def _valid_folder_name(name: str) -> bool:
 
 
 def read_exfat_tree(read_at, base: int = 0, info: dict | None = None, first_only: bool = False) -> tuple[str, list[str], int]:
-    """Devuelve (etiqueta, carpetas, bytes_por_cluster) del volumen exFAT que empieza en el byte `base`.
+    """Returns (label, folders, bytes_per_cluster) of the exFAT volume that starts at byte `base`.
 
-    read_at(offset, size) -> bytes debe admitir desplazamientos y tamanos multiplo de 512. Una lectura corta
-    (fin de imagen o de medio) se trata como fin de esa carpeta. Si se alcanza algun tope, info["truncated"] = True.
-    first_only=True se detiene en la primera carpeta valida (deteccion rapida: "hay carpetas?")."""
+    read_at(offset, size) -> bytes must accept offsets and sizes that are multiples of 512. A short read
+    (end of image or medium) is treated as the end of that folder. If a limit is reached, info["truncated"] = True.
+    first_only=True stops at the first valid folder (quick detection: "are there folders?")."""
     info = info if info is not None else {}
     info["truncated"] = False
     try:
@@ -432,12 +432,12 @@ def read_exfat_tree(read_at, base: int = 0, info: dict | None = None, first_only
 
 
 def parse_exfat_vbr_tree(data: bytes) -> tuple[str, list[str], int]:
-    """Compatibilidad: igual que read_exfat_tree, sobre un bloque en memoria que empieza en el sector de arranque."""
+    """Compatibility: same as read_exfat_tree, over an in-memory block that starts at the boot sector."""
     return read_exfat_tree(lambda off, n: bytes(data[off : off + n]), 0)
 
 
 def read_existing_part3_tree(raw_dev, info: dict | None = None) -> tuple[str, list[str]]:
-    """Etiqueta y carpetas de la particion 3 (segun el MBR) de un dispositivo o imagen abiertos."""
+    """Label and folders of partition 3 (according to the MBR) of an open device or image."""
     try:
         sec0 = raw_dev.read_at(0, 512)
         p3_start, p3_size, _ = read_mbr_partition3(sec0)

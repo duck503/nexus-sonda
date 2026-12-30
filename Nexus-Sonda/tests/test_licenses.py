@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Avisos de licencias: el texto de la AFL-3.0 se distribuye, PSXCore esta atribuido y cada paquete del Portable esta listado."""
+"""License notices: the AFL-3.0 text is distributed, PSXCore is attributed and every package of the Portable is listed."""
 import re
 from pathlib import Path
 

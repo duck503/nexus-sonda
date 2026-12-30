@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Clasifica el texto de error de una operacion de escritura para que la GUI explique en claro lo que paso.
+"""Classify the error text of a write operation so that the GUI explains plainly what happened.
 
-Sin tkinter, para poder probarlo. Solo mira el texto que ya devuelve goldendisk (error_code o message)."""
+No tkinter, so it can be tested. It only looks at the text goldendisk already returns (error_code or message)."""
 
-# Texto que deja el sistema cuando el disco desaparece del bus o deja de responder:
+# Text the system leaves when the disk disappears from the bus or stops answering:
 #   Linux:   [Errno 5] Input/output error, [Errno 19] No such device, [Errno 6] No such device or address
 #   Windows: win32_device_lost, err=1167 (DEVICE_NOT_CONNECTED), err=55 (DEV_NOT_EXIST), err=433 (NO_SUCH_DEVICE,
-#            visto al desmontar un VHD a mitad de una actualizacion, 29 Dic 2026)
+#            seen when a VHD was detached halfway through an update)
 _GONE = (
     "errno 5", "errno 19", "errno 6",
     "input/output error", "no such device",
@@ -15,11 +15,11 @@ _GONE = (
 
 
 def drive_gone(raw: str) -> bool:
-    """True si el texto de error indica que el disco se desconecto o dejo de responder."""
+    """True if the error text says the disk was disconnected or stopped answering."""
     t = str(raw or "").lower()
     return any(m in t for m in _GONE)
 
 
 def gone_message_key(is_update: bool) -> str:
-    """Clave de traduccion del mensaje: actualizar y flashear se recuperan de forma distinta."""
+    """Translation key of the message: updating and flashing recover in different ways."""
     return "GUI_ERR_IO_GONE_UPD" if is_update else "GUI_ERR_IO_GONE_FLASH"

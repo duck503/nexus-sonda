@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""--dry-run: explica que escribiria; y los modulos nuevos van en la lista del ejecutable de Windows."""
+"""--dry-run: explains what it would write; and the new modules go in the Windows executable list."""
 import ast
 import re
 import sys
@@ -31,7 +31,7 @@ def test_a_flash_summary_says_it_destroys_the_data():
 
 
 def test_no_internal_checksum_offsets_or_ranges_are_exposed():
-    # regla del proyecto: nada de offsets o rangos internos del checksum en textos ni en salidas
+    # project rule: no internal offsets or checksum ranges in texts or outputs
     blob = "\n".join(dryrun.update_text("/dev/sdX", 1, 2, 3) + dryrun.flash_text("/dev/sdX", 1)) + str(dryrun.update_summary(1, 2, 3))
     assert not re.search(r"offset|0x[0-9a-f]{3,}", blob, re.I)
 

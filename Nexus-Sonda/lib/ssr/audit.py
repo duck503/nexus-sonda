@@ -8,8 +8,8 @@ from .mbr import read_mbr_partition3
 __all__ = ["audit_final_state"]
 
 
-# exFAT: VolumeFlags (106-107) y PercentInUse (112) quedan fuera del checksum de arranque porque el
-# sistema operativo los actualiza al montar el volumen; no son una discrepancia real con la copia de seguridad.
+# exFAT: VolumeFlags (106-107) and PercentInUse (112) are outside the boot checksum because the
+# operating system updates them when mounting the volume; they are not a real mismatch with the backup copy.
 _VOLATILE = (106, 107, 112)
 
 

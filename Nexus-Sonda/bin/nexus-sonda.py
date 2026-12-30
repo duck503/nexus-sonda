@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# [EASTER EGG - nexus-sonda.py] "If I have learned anything today, it is because I have stood on the shoulders of Giants." — Nexus Sonda CLI
 import json
 import os
 from pathlib import Path
@@ -149,14 +148,14 @@ def _py_module_cmd(script_path: Path, extra_args: list[str]) -> list[str]:
     return [sys.executable, str(script_path), *extra_args]
 
 def _run_child(cmd, **kw) -> int:
-    """Ejecuta un hijo y espera a que termine por si mismo.
+    """Run a child and wait for it to finish by itself.
 
-    Con Ctrl+C la senal llega a este lanzador y al hijo a la vez. subprocess.run daria solo 0.25 s al hijo y despues lo
-    mataria con SIGKILL, antes de que termine de limpiar. Aqui el lanzador no reacciona a SIGINT y espera; el hijo decide.
+    With Ctrl+C the signal reaches this launcher and the child at the same time. subprocess.run would give the child only 0.25 s and then
+    kill it with SIGKILL, before it finishes cleaning up. Here the launcher does not react to SIGINT and waits; the child decides.
     """
     import signal
-    # OJO: no SIG_IGN. Una senal ignorada se hereda al ejecutar el hijo y Python no instala su manejador de Ctrl+C
-    # si SIGINT ya viene ignorada: el hijo dejaria de poder cancelarse. Un manejador vacio se restablece al ejecutar.
+    # NOTE: not SIG_IGN. An ignored signal is inherited when the child is executed and Python does not install its Ctrl+C handler
+    # if SIGINT already arrives ignored: the child could no longer be cancelled. An empty handler is reset on exec.
     old = signal.signal(signal.SIGINT, lambda *_a: None)
     try:
         rc = subprocess.run(cmd, **kw).returncode
@@ -236,7 +235,7 @@ def main() -> None:
         text = json.dumps(collect_diag(dev_arg, bench, get_version()), indent=2)
         if "--out" in args and args.index("--out") + 1 < len(args):
             out_path = args[args.index("--out") + 1]
-            with open(out_path, "w", encoding="utf-8", newline="\n") as fo:   # UTF-8 directo, sin depender de la redireccion del shell
+            with open(out_path, "w", encoding="utf-8", newline="\n") as fo:   # UTF-8 directly, without depending on the shell's redirection
                 fo.write(text + "\n")
             print(f"[OK] Diagnostic report written to {out_path}", file=sys.stderr)
         print(text)
@@ -302,8 +301,8 @@ def main() -> None:
         elif "--plain" in args:
             iris_args.append("--plain")
         if getattr(sys, "frozen", False):
-            # Ejecutable congelado: un proceso hijo no hereda la salida redirigida (el exe es de ventana),
-            # asi que se ejecuta en este mismo proceso, igual que las acciones de flasheo.
+            # Frozen executable: a child process does not inherit the redirected output (the exe is a windowed one),
+            # so it runs in this same process, like the flash actions.
             sys.argv = ["iris.py", *iris_args]
             import iris
             iris.main()

@@ -49,6 +49,9 @@ HUMAN_ERRORS = {
     "image_shorter_than_system_region": "Source image is smaller than the system region to update ({v}).",
     "unknown_or_non_apa_image": "Image does not contain a valid PlayStation 2 APA structure.",
     "profile_mismatch": "Image profile does not match selected profile ({v}).",
+    "profile_unreadable": "The profile file share/profiles/{v}.json is damaged or unreadable. Nothing was written to the drive. Reinstall Nexus Sonda or restore that file.",
+    "template_not_found": "The exFAT template file was not found ({v}). Nothing was written to the drive.",
+    "template_unreadable": "The exFAT template file is damaged or unreadable ({v}). Nothing was written to the drive.",
     "cannot_read_target_size": "Unable to determine capacity of target drive {v}.",
     "target_too_small": "Target drive is smaller than the source image ({v}).",
     "unsupported_sector_size": "Unsupported logical sector size ({v} bytes; 512 bytes required).",
@@ -72,6 +75,49 @@ def emit_json_ok(**kwargs) -> None:
     d = {"schema_version": 2, "status": "ok"}
     d.update(kwargs)
     print(json.dumps(d), flush=True)
+def _effective_profile(profile: str, det_prof: str) -> str:
+    """The profile whose file a clean flash reads for the exFAT label (same rule as the formatting step)."""
+    return det_prof if profile in ("custom", "auto") and det_prof in ("nexus", "definitive") else profile
+
+
+def _data_partition_of(data) -> dict:
+    """The exFAT description of a profile or template (same lookup the formatting step does)."""
+    dp = data.get("data_partition") or data.get("exfat") or {}
+    if not isinstance(dp, dict):
+        raise ValueError("data_partition_not_an_object")
+    folders = dp.get("folders")
+    if folders is not None and not isinstance(folders, list):
+        raise ValueError("folders_not_a_list")
+    if int(dp.get("cluster_bytes") or 32768) < 512:
+        raise ValueError("cluster_bytes_too_small")
+    return dp
+
+
+def _check_inputs_readable(eff_prof: str, tpl_file: str, out_mode: str) -> None:
+    """Refuse BEFORE touching the drive when a file the clean flash will read later cannot be used:
+    the profile (share/profiles/<name>.json) and the exFAT template given with --tpl (.json or .bin).
+    A missing profile is allowed (the formatting step then uses its defaults); a missing or damaged template is not,
+    because the user asked for it. The checks parse the files exactly as the formatting step does."""
+    prof_file = PROFILES_DIR / f"{eff_prof}.json"
+    if prof_file.is_file():
+        try:
+            data = json.loads(prof_file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("profile_not_an_object")
+            _data_partition_of(data)
+        except (OSError, ValueError, TypeError):
+            emit_err(3, f"profile_unreadable:{eff_prof}", out_mode)
+    if tpl_file:
+        if not os.path.isfile(tpl_file):
+            emit_err(3, f"template_not_found:{os.path.basename(tpl_file)}", out_mode)
+        try:
+            t_label, t_dirs, _ = _load_template(tpl_file)
+            if tpl_file.lower().endswith(".bin") and not (t_label or t_dirs):
+                raise ValueError("not_an_exfat_template")      # the reader is tolerant: garbage would silently be ignored
+        except Exception:
+            emit_err(3, f"template_unreadable:{os.path.basename(tpl_file)}", out_mode)
+
+
 def emit_err(code: int, raw: str, out_mode: str = "human") -> None:
     k, _, v = raw.partition(":")
     tmpl = HUMAN_ERRORS.get(k)
@@ -185,9 +231,9 @@ def _purge_residual_apa_signatures(raw_dev) -> None:
         raw_dev.write_aligned(zero_64k)
     raw_dev.flush()
 class _HeldHead:
-    """Solo para --update-sys en Linux: guarda en memoria los primeros 4 KiB (MBR + cabecera APA) y no los escribe hasta el final.
-    Asi, si la actualizacion se interrumpe (Ctrl+C, corte, error de E/S), la tabla de particiones del disco sigue intacta y la
-    particion 3 no cambia de tamano; repetir la actualizacion la completa. Windows ya hace lo mismo dentro de su dispositivo."""
+    """Only for --update-sys on Linux: keeps the first 4 KiB (MBR + APA header) in memory and does not write them until the end.
+    So, if the update is interrupted (Ctrl+C, power cut, I/O error), the disk's partition table stays intact and
+    partition 3 does not change size; repeating the update completes it. Windows already does the same inside its device."""
     HEAD = 4096
 
     def __init__(self, dev):
@@ -238,15 +284,15 @@ def _verify_disk(img_path: str, raw_dev, total_bytes: int, mode: str, img_sha: s
         sys.stderr.write(f"[VERIFY-ERR] {e}\n"); sys.stderr.flush()
         emit_err(4, str(e) or "verification_failed", out_mode)
 def _verify_reopen(img: str, dev: str, total_bytes: int, out_mode: str) -> None:
-    """Segunda verificacion con un manejador NUEVO (sin cache): compara la imagen con el medio.
-    Se salta los primeros 4 KiB (sellado/MBR; los cubre la auditoria final). Activar con SONDA_VERIFY_REOPEN=1."""
+    """Second verification with a NEW handle (no cache): compares the image with the medium.
+    It skips the first 4 KiB (sealing/MBR; the final audit covers them). Enable with SONDA_VERIFY_REOPEN=1."""
     if os.environ.get("SONDA_VERIFY_REOPEN", "0") != "1":
         return
     sys.stderr.write("[3.5/4] Re-verifying from the medium (fresh handle)...\n" if out_mode == "human" else "STEP:VERIFY_REOPEN\n")
     sys.stderr.flush()
     skip, step = 4096, 4 * 1024 * 1024
     last_err = ""
-    for direct in (True, False):   # si NO_BUFFERING no es compatible con el puente, se reintenta con lectura normal
+    for direct in (True, False):   # if NO_BUFFERING is not supported by the bridge, retry with a normal read
         try:
             with open_raw_device(dev, write=False, direct=direct) as rd, _ImgStreamReader(img) as fin:
                 rd.drop_cache()
@@ -269,19 +315,19 @@ def _verify_reopen(img: str, dev: str, total_bytes: int, out_mode: str) -> None:
 
 
 def _tmp_base(img: str):
-    """Directorio de temporales: SONDA_TMPDIR o junto a la imagen (nunca /tmp, que puede ser RAM)."""
+    """Temporaries directory: SONDA_TMPDIR or next to the image (never /tmp, which can be RAM)."""
     d = os.environ.get("SONDA_TMPDIR") or os.path.dirname(os.path.abspath(img))
     return d if os.path.isdir(d) and os.access(d, os.W_OK) else None
 
 
 def _final_audit(dev: str, hybrid: bool, dev_bytes: int, min_p3_start: int, out_mode: str, fresh_format: bool = True) -> None:
-    """Auditoria de solo lectura del estado final, con un manejador nuevo y sin cache de bloques."""
+    """Read-only audit of the final state, with a new handle and without block cache."""
     if os.environ.get("SONDA_FINAL_CHECK", "1") == "0":
         return
     sys.stderr.write("[4/4] Final read-back audit...\n" if out_mode == "human" else "STEP:FINAL_AUDIT\n")
     sys.stderr.flush()
     probs: list[str] = []
-    for direct in (True, False):   # lectura directa si el puente la admite; si no, lectura normal
+    for direct in (True, False):   # direct read if the bridge supports it; otherwise a normal read
         try:
             with open_raw_device(dev, write=False, direct=direct) as rd:
                 rd.drop_cache()
@@ -400,6 +446,8 @@ def main() -> None:
         emit_err(3, "unknown_or_non_apa_image", out_mode)
     if profile not in ("custom", "auto") and det_prof != profile:
         emit_err(3, f"profile_mismatch:expected_{profile}_got_{det_prof}", out_mode)
+    if action == "flash-clean" and not arch_type.startswith("PURE_APA_NATIVE"):
+        _check_inputs_readable(_effective_profile(profile, det_prof), tpl_file, out_mode)
     tmp_ext = tempfile.mkdtemp(prefix=".gd_ext_", dir=_tmp_base(img))
     if img.lower().endswith((".xz", ".tar.gz", ".tgz", ".7z")) and not zipfile.is_zipfile(img):
         try:
@@ -487,7 +535,7 @@ def main() -> None:
                             if isinstance(wdev, _HeldHead):
                                 wdev.seal()
                             if hasattr(wdev, "mark_complete"):
-                                wdev.mark_complete()      # Windows: sellar la cabecera nueva; sin esto se devuelve la original
+                                wdev.mark_complete()      # Windows: seal the new header; without this the original is put back
             except SystemExit:
                 raise
             except Exception as ex:
@@ -519,7 +567,7 @@ def main() -> None:
                 print(f"[OK] Updated {dev} ({profile}) | Checksum: {csum} | Verify: {verify_mode}")
             sys.exit(0)
         # Full clean flash
-        sys_end = img_bytes // 512      # fin de la region de sistema (sectores); una imagen integrada lleva su propia particion 3 dentro
+        sys_end = img_bytes // 512      # end of the system region (sectors); an integrated image carries its own partition 3 inside
         folders_source = "profile"
         try:
             with open_raw_device(dev, write=True) as wdev:
@@ -528,9 +576,9 @@ def main() -> None:
                 disk_sha = _verify_disk(img, wdev, img_bytes, verify_mode, img_sha, out_mode)
                 img_lbl, img_dirs = "", []
                 if not arch_type.startswith("PURE_APA_NATIVE"):
-                    # Imagen integrada: si su MBR coloca la particion 3 DENTRO de la imagen y esa exFAT tiene carpetas, la
-                    # estructura del desarrollador es la plantilla (como un .json/.bin). Se lee del medio ya escrito y
-                    # verificado, antes de reformatear, y solo dentro de los bytes de la imagen (nunca datos antiguos del destino).
+                    # Integrated image: if its MBR puts partition 3 INSIDE the image and that exFAT has folders, the
+                    # developer's structure is the template (like a .json/.bin). It is read from the medium already written and
+                    # verified, before reformatting, and only within the bytes of the image (never old data of the target).
                     try:
                         _ip3 = read_mbr_partition3(wdev.read_at(0, 512))[0]
                     except ValueError:
@@ -641,11 +689,11 @@ def main() -> None:
                 print(f"[OK] Flashed {dev} ({profile}) | Checksum: {csum} | Image SHA256: {img_sha}")
     finally:
         shutil.rmtree(tmp_ext, ignore_errors=True)
-INTERRUPTED_RC = 130   # convencional para Ctrl+C (128 + SIGINT)
+INTERRUPTED_RC = 130   # conventional for Ctrl+C (128 + SIGINT)
 
 
 def interrupted_message(argv) -> str:
-    """Mensaje corto tras una interrupcion; no hay datos tecnicos que el usuario tenga que leer."""
+    """Short message after an interruption; there is no technical data the user has to read."""
     if "--update-sys" in argv:
         return ("Interrupted. The data on your drive (Partition 3) was not touched, but the PSBBN system area is "
                 "only partly updated and the drive must NOT be used until you run the update again. "
@@ -654,7 +702,7 @@ def interrupted_message(argv) -> str:
 
 
 def run_cli() -> None:
-    """Punto de entrada de la linea de comandos: una interrupcion (Ctrl+C / SIGINT) es una salida normal, no un fallo."""
+    """Command-line entry point: an interruption (Ctrl+C / SIGINT) is a normal exit, not a failure."""
     try:
         main()
     except KeyboardInterrupt:

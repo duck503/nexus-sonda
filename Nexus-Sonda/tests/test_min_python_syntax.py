@@ -1,7 +1,7 @@
-"""La GUI, la CLI y las bibliotecas deben poder ejecutarse con el Python minimo que declaramos (3.10).
+"""The GUI, the CLI and the libraries must run on the minimum Python we declare (3.10).
 
-Python 3.12 permite usar dentro de un f-string las mismas comillas que lo cierran (f"a{"b"}"); 3.10 y 3.11 no, y el
-programa ni arranca (SyntaxError). Se detecto en gui/app.py. Este test busca ese caso con el tokenizador de 3.12+."""
+Python 3.12 allows using inside an f-string the same quotes that close it (f"a{"b"}"); 3.10 and 3.11 do not, and the
+program does not even start (SyntaxError). It was found in gui/app.py. This test looks for that case with the 3.12+ tokenizer."""
 import io
 import sys
 import tokenize
@@ -19,7 +19,7 @@ def _quote(tok_string: str) -> str:
 
 
 def nested_same_quote(source: str):
-    """Lineas donde un texto dentro de un f-string usa las mismas comillas que el f-string (solo valido en 3.12+)."""
+    """Lines where text inside an f-string uses the same quotes as the f-string (only valid in 3.12+)."""
     bad, stack = [], []
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
         if tok.type == tokenize.FSTRING_START:

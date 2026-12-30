@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Que escribiria una operacion: el resumen que muestra --dry-run.
+"""What an operation would write: the summary shown by --dry-run.
 
-Sin dispositivos ni tkinter, para poder probarlo. Solo describe; no decide nada ni escribe."""
+No devices or tkinter, so it can be tested. It only describes; it neither decides nor writes."""
 
 
 def fmt_size(n: int) -> str:
-    """Tamano legible en MiB o GiB (potencias de 1024, como el resto del programa)."""
+    """Readable size in MiB or GiB (powers of 1024, like the rest of the program)."""
     n = int(n)
     if n >= 1024 ** 3:
         return f"{n / 1024 ** 3:.2f} GiB"
@@ -13,7 +13,7 @@ def fmt_size(n: int) -> str:
 
 
 def update_summary(write_bytes: int, p3_start_sector: int, p3_sectors: int) -> dict:
-    """Campos JSON de un --update-sys simulado (se suman a los de siempre, contrato v2 aditivo)."""
+    """JSON fields of a simulated --update-sys (added to the usual ones, additive contract v2)."""
     return {
         "destroys_existing_data": False,
         "will_write_bytes": int(write_bytes),

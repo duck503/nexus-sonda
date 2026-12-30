@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# [EASTER EGG - ssr] Moon_Bit=1 ssr --orbit | [SSR] snapping 0b10101 photos | [DTR] *click-clack... whirr... seek-seek*
 """
 SSR (Solid-State Recorder) — Pure-Python Cross-Platform Block & Filesystem Engine
 for PSBBN Nexus Sonda (Linux & Windows).

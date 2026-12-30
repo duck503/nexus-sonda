@@ -3,7 +3,7 @@ import tkinter as tk
 
 try:
     from config import px
-except ImportError:  # sin config (tests aislados): sin compensacion
+except ImportError:  # no config (isolated tests): no compensation
     def px(value, cfg=None, hwnd=None):
         return max(1, int(round(float(value))))
 
@@ -124,5 +124,5 @@ class RoundedCard(tk.Frame):
 
 def make_pill_btn(parent, text, cmd, bg="#2563eb", fg="#ffffff", hover="#1d4ed8",
                   pad_x=16, pad_y=8, font=("Sans", 10, "bold")):
-    """Fabrica unica de PillButton (pad_y se acepta por compatibilidad y se ignora)."""
+    """Single factory of PillButton (pad_y is accepted for compatibility and ignored)."""
     return PillButton(parent, text, cmd, bg=bg, fg=fg, hover=hover, pad_x=pad_x, font=font)

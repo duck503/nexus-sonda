@@ -20,7 +20,7 @@ _USER_PATH = re.compile(r"^(/(?:" + "|".join(_USER_ROOTS) + r")/)[^/\\]+")
 
 
 def _redact_path(p):
-    """Oculta el nombre de usuario en las rutas de montaje y de carpetas personales para que el informe sea compartible."""
+    """Hide the user name in mount and home-folder paths so the report can be shared."""
     return _USER_PATH.sub(r"\1<user>", p) if isinstance(p, str) else p
 
 
@@ -33,13 +33,13 @@ def parse_adapter_descriptor(raw: bytes) -> dict:
 
 
 def build_adapter_query() -> bytes:
-    """STORAGE_PROPERTY_QUERY completo (12 bytes: PropertyId, QueryType y AdditionalParameters con relleno).
-    El driver exige InputBufferLength >= sizeof(STORAGE_PROPERTY_QUERY); 9 bytes dan ERROR_INVALID_PARAMETER."""
+    """Complete STORAGE_PROPERTY_QUERY (12 bytes: PropertyId, QueryType and AdditionalParameters with padding).
+    The driver requires InputBufferLength >= sizeof(STORAGE_PROPERTY_QUERY); 9 bytes give ERROR_INVALID_PARAMETER."""
     return struct.pack("<II", 1, 0) + b"\x00" * 4   # StorageAdapterProperty=1, PropertyStandardQuery=0
 
 
 def _win_adapter_limits(path: str) -> dict:
-    """IOCTL_STORAGE_QUERY_PROPERTY(StorageAdapterProperty) con un manejador sin acceso a datos."""
+    """IOCTL_STORAGE_QUERY_PROPERTY(StorageAdapterProperty) with a handle with no data access."""
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)

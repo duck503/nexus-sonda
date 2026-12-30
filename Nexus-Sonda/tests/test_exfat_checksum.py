@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Regresion: los checksums de 16 bits de exFAT deben truncarse a UInt16 en cada paso.
+"""Regression: the 16-bit exFAT checksums must be truncated to UInt16 at every step.
 
-Con el acarreo sin truncar, ~7 % de los formateos dejaban un registro de carpeta con
-checksum erroneo (fsck.exfat: "the checksum of a file is wrong").
+With the carry left untruncated, ~7 % of the formats left a folder record with a
+wrong checksum (fsck.exfat: "the checksum of a file is wrong").
 """
 import random
 import shutil
@@ -73,8 +73,8 @@ class TestExfatChecksum(unittest.TestCase):
             self.assertEqual(exfat._exfat_entry_checksum(data), ref_entry_checksum(data))
 
     def test_entry_checksum_forces_the_carry_case(self):
-        # caso concreto en el que el calculo antiguo daba 0x1989 y la especificacion 0x0989:
-        # la suma desborda 16 bits en un paso intermedio y el acarreo se colaba en la rotacion
+        # a concrete case where the old calculation gave 0x1989 and the specification 0x0989:
+        # the sum overflows 16 bits in an intermediate step and the carry leaked into the rotation
         data = bytes.fromhex("8502000069da1cf6ba66d3f8b6d4b100a9ea0e755a5c2e8210242a08e7078f7f")
         self.assertEqual(ref_entry_checksum(data), 0x0989)
         self.assertEqual(exfat._exfat_entry_checksum(data), 0x0989)
@@ -120,7 +120,7 @@ class TestExfatChecksum(unittest.TestCase):
                 ts = (46 << 25) | (12 << 21) | (20 << 16) | (rnd.randrange(24) << 11) | (rnd.randrange(60) << 5) | rnd.randrange(30)
                 exfat._dos_timestamp = lambda ts=ts: ts
                 with tempfile.NamedTemporaryFile() as t:
-                    t.truncate(452019376 * 512)   # geometria real de la particion 3 de un SSD de 240 GB
+                    t.truncate(452019376 * 512)   # real geometry of partition 3 of a 240 GB SSD
                     exfat.format_exfat_partition(_FileDev(t), 0, 452019376, folders=FOLDERS, cluster_bytes=32768)
                     r = subprocess.run(["fsck.exfat", "-n", t.name], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

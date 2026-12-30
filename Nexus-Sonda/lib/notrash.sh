@@ -11,7 +11,7 @@ if [ -z "$MNT" ]; then
 fi
 
 if [ -z "$MNT" ] || [ ! -d "$MNT" ]; then
-  echo "Volumen 'nexus' no montado. Conecta el disco PS2 o móntalo primero." >&2
+  echo "Volume 'nexus' is not mounted. Connect the PS2 drive or mount it first." >&2
   exit 1
 fi
 
@@ -26,4 +26,4 @@ for pattern in ".Trash-*" ".Trashes" ".fseventsd" "System Volume Information"; d
 done
 
 sync -f "$MNT"
-echo "Limpieza completada en $MNT ($REMOVED elemento(s) eliminados)."
+echo "Cleanup finished on $MNT ($REMOVED item(s) removed)."

@@ -27,7 +27,7 @@ file_as_device = pytest.mark.skipif(os.name == "nt", reason="uses an ordinary fi
 @pytest.mark.skipif(os.name == "nt", reason="PosixRawDevice is POSIX-only (os.open without O_BINARY, mmap, fadvise); "
                                             "on Windows the program uses Win32RawDevice, covered by test_rawdev_win32_sim.py")
 def test_readinto_exact_and_odd_size_write(tmp_path):
-    n = dtr.WRITE_CHUNK + 1000 + 3          # no multiplo de 512 y mayor que un trozo
+    n = dtr.WRITE_CHUNK + 1000 + 3          # not a multiple of 512 and larger than one chunk
     data = _payload(n)
     img = tmp_path / "a.img"; img.write_bytes(data)
     dev = tmp_path / "dev.img"
@@ -39,7 +39,7 @@ def test_readinto_exact_and_odd_size_write(tmp_path):
     out = dev.read_bytes()
     assert out[:n] == data
     pad_end = ((n + 511) // 512) * 512
-    assert out[n:pad_end] == bytes(pad_end - n)     # relleno a cero, sin restos del buffer anterior
+    assert out[n:pad_end] == bytes(pad_end - n)     # zero padding, no leftovers from the previous buffer
     assert out[pad_end:pad_end + 512] == bytes(512)
 
 
@@ -101,7 +101,7 @@ def test_verify_reopen_detects_difference(tmp_path, monkeypatch):
 @file_as_device
 def test_verify_reopen_ignores_first_4k(tmp_path, monkeypatch):
     img, dev, n = _flash_like(tmp_path)
-    b = bytearray(dev.read_bytes()); b[100] ^= 0xFF; dev.write_bytes(b)   # sellado/MBR lo cubre la auditoria
+    b = bytearray(dev.read_bytes()); b[100] ^= 0xFF; dev.write_bytes(b)   # sealing/MBR is covered by the audit
     monkeypatch.setenv("SONDA_VERIFY_REOPEN", "1")
     goldendisk._verify_reopen(str(img), str(dev), n, "json")
 
@@ -123,16 +123,16 @@ def test_collect_diag_has_no_serial_and_reads(tmp_path):
 
 
 def test_gui_flash_loop_ignores_unknown_steps():
-    """El bucle de stderr de la GUI no tiene rama 'else' ni lanza por STEP desconocido (regla aditiva de v2)."""
+    """The GUI stderr loop has no 'else' branch and does not raise on an unknown STEP (additive rule of v2)."""
     import re
     src = (ROOT / "gui" / "tab_flash.py").read_text(encoding="utf-8")
     i = src.index("for line in iter(proc.stderr.readline")
     j = src.index("out = proc.stdout.read()", i)
     loop = src[i:j]
     assert "STEP:FINAL_AUDIT" not in loop and "STEP:VERIFY_REOPEN" not in loop   # la GUI no los consume
-    assert not re.search(r"^\s{16}else\s*:", loop, re.M)                         # sin rama else al nivel de la cadena elif
+    assert not re.search(r"^\s{16}else\s*:", loop, re.M)                         # no else branch at the level of the elif chain
     assert "raise" not in loop
-    # el resto de lineas se vuelcan al log en vez de fallar
+    # the remaining lines are dumped to the log instead of failing
     assert "self.log(m)" in loop
 
 
@@ -154,7 +154,7 @@ def test_adapter_query_is_full_size():
 
 
 def test_xfer_kib_default_and_clamp(monkeypatch):
-    assert rawdev.Win32RawDevice.WRITE_STEP == 64 * 1024            # por defecto no cambia
+    assert rawdev.Win32RawDevice.WRITE_STEP == 64 * 1024            # unchanged by default
     monkeypatch.setenv("SONDA_XFER_KIB", "100000"); assert rawdev._env_kib("SONDA_XFER_KIB", 64) == 512
     monkeypatch.setenv("SONDA_XFER_KIB", "1");      assert rawdev._env_kib("SONDA_XFER_KIB", 64) == 16
     monkeypatch.setenv("SONDA_XFER_KIB", "x");      assert rawdev._env_kib("SONDA_XFER_KIB", 64) == 64

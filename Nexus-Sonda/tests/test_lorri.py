@@ -1,7 +1,7 @@
-"""lorri: guarda de discos del sistema, solo lectura por defecto y reparacion de la cabecera a cero.
+"""lorri: system-disk guard, read-only by default and repair of a zeroed header.
 
-Los discos son ficheros dispersos (sparse) con la forma medida el 29 de diciembre: MBR 1 y 2 fijos, particion 3 en
-16842752 con una exFAT cuya longitud es "sectores totales - inicio".
+The disks are sparse files with the measured shape: MBR 1 and 2 fixed, partition 3 at
+16842752 with an exFAT whose length is "total sectors - start".
 """
 import hashlib
 import os
@@ -36,7 +36,7 @@ def apa_header(sector, nxt, prv, ident, length, nsub=0):
     return bytes(h)
 
 
-CHAIN = (0x40000, 0x80000, 0x100000)       # inicio de las particiones que siguen a __mbr
+CHAIN = (0x40000, 0x80000, 0x100000)       # start of the partitions that follow __mbr
 
 
 def chain_headers(starts=CHAIN, last_len=0x40000):
@@ -95,7 +95,7 @@ def head4k(path):
 
 
 def sha_all_but_sector0(path):
-    """Hash de todo lo que puede importar fuera del sector 0: hasta 1 MiB y desde la particion 3 hasta el final."""
+    """Hash of everything that can matter outside sector 0: up to 1 MiB and from partition 3 to the end."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         f.seek(512)
@@ -285,7 +285,7 @@ class TestRepair(Base):
     def test_bad_reference_is_refused_without_writing(self):
         make_disk(self.disk)
         s = bytearray(make_reference_sector0())
-        struct.pack_into("<II", s, 446 + 8, 4096, 100)           # otra distribucion
+        struct.pack_into("<II", s, 446 + 8, 4096, 100)           # another layout
         self.ref.write_bytes(bytes(s) + b"\0" * 512)
         with self.assertRaises(lorri.LorriError):
             self.run_lorri(confirm_name=self.disk)
@@ -311,7 +311,7 @@ class TestChain(Base):
         self.assertEqual(problems, [])
 
     def test_prev_is_taken_from_the_disk_not_from_the_reference(self):
-        # un juego instalado con otra herramienta mueve la ultima particion: la imagen de referencia trae otro "prev"
+        # a game installed with another tool moves the last partition: the reference image has another "prev"
         chain = (0x40000, 0x80000, 0x100000, 0xF00000)
         make_disk(self.disk, chain=chain)
         rep = self.run_lorri(confirm_name=self.disk)
@@ -353,7 +353,7 @@ class TestChain(Base):
         with mock.patch.object(lorri, "walk_chain", walk):
             rep = self.run_lorri(confirm_name=self.disk)
         self.assertEqual(rep["state"], "verification_failed", rep)
-        self.assertIn(".bin", rep["message"])          # dice donde esta la copia
+        self.assertIn(".bin", rep["message"])          # it says where the copy is
 
     def test_chain_reaching_the_exfat_is_refused(self):
         make_disk(self.disk, chain=(0x40000, lorri.P3_START - 0x20000))
@@ -370,8 +370,8 @@ class TestChain(Base):
 
 
 class TestStrictRules(unittest.TestCase):
-    """Replica de apa_check_slice de hdl_dump; contrastada a mano con el hdl_dump real (compilado de ps2homebrew/hdl-dump)
-    sobre 12 cadenas distintas: ninguna diferencia."""
+    """Replica of hdl_dump's apa_check_slice; compared by hand against the real hdl_dump (built from ps2homebrew/hdl-dump)
+    on 12 different chains: no differences."""
     TOTAL = 8388608
 
     @staticmethod

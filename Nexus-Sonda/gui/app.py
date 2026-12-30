@@ -10,9 +10,9 @@ from tab_extras import ExtrasTab
 from tab_settings import SettingsTab
 
 
-# Tamanos de la interfaz. En Windows cada nivel se veia un paso mas grande que en Linux, asi que
-# Windows usa una escala desplazada: Pequeno = mas pequeno que antes, Mediano = el Pequeno anterior,
-# Grande = el Mediano anterior.
+# Interface sizes. On Windows every level looked one step bigger than on Linux, so
+# Windows uses a shifted scale: Small = smaller than before, Medium = the previous Small,
+# Large = the previous Medium.
 _LIN_MULT = {"small": 1.0, "medium": 1.15, "large": 1.3}
 _WIN_MULT = {"small": 0.88, "medium": 1.0, "large": 1.15}
 _LIN_DIMS = {"small": (1140, 720, 840), "medium": (1320, 820, 950), "large": (1480, 900, 1040)}
@@ -20,7 +20,7 @@ _WIN_DIMS = {"small": (1040, 660, 760), "medium": (1140, 720, 840), "large": (13
 
 
 def _tls_context():
-    """Contexto TLS con verificacion de certificado (certifi si esta disponible, almacen del sistema si no)."""
+    """TLS context with certificate verification (certifi if available, the system store if not)."""
     import ssl
     try:
         import certifi
@@ -40,6 +40,7 @@ class SondaApp(tk.Tk):
             self.dev_mode = False
             self.selected_card = None
             self.busy = False
+            self.writing = False      # True only while a drive is being written (set by the flash worker)
             self.ui_scale = self.cfg.get("UI_SCALE", "medium")
             raw_v = (ROOT_DIR / "VERSION").read_text(encoding="utf-8").strip() if (ROOT_DIR / "VERSION").exists() else "0.5.0"
             self.ver, _, self.codename = [x.strip() for x in raw_v.partition("|")]
@@ -51,8 +52,18 @@ class SondaApp(tk.Tk):
             self._build_ui()
             self.apply_theme(self.cfg.get("THEME", "dark"))
             self._scale_fonts(self)
-            self.protocol("WM_DELETE_WINDOW", lambda: None if self.busy else self.destroy())
+            self.protocol("WM_DELETE_WINDOW", self._request_close)
             self.after(200, self._check_sys_deps)
+
+    def _request_close(self):
+        """Close the window. While a drive is being written it never closes. While the program is only busy (downloading,
+        checking the cache...) the user is asked, so a stuck window can always be left."""
+        if self.writing:
+            messagebox.showinfo(self.tr("GUI_CLOSE_WRITING_T", "Nexus Sonda"), self.tr("GUI_CLOSE_WRITING", "A drive is being written right now. Wait until it finishes before closing the program."), parent=self)
+            return
+        if self.busy and not messagebox.askyesno(self.tr("GUI_CLOSE_BUSY_T", "Nexus Sonda"), self.tr("GUI_CLOSE_BUSY", "An operation is still in progress (nothing is being written to a drive).\n\nClose Nexus Sonda anyway?"), icon="warning", parent=self):
+            return
+        self.destroy()
 
     def _check_sys_deps(self):
         if os.name == 'nt':
@@ -72,7 +83,7 @@ class SondaApp(tk.Tk):
             w, h_norm, _ = dims.get(self.ui_scale, dims["medium"])
             sw, sh = max(800, self.winfo_screenwidth()), max(600, self.winfo_screenheight())
             min_w, min_h = 760, 540
-            if dpi_factor() != 1.0:   # Windows con DPI > 100 %: mismas proporciones que en Linux, sin salirse de la pantalla
+            if dpi_factor() != 1.0:   # Windows with DPI > 100 %: same proportions as on Linux, without going off screen
                 w, h_norm = min(px(w), sw - 24), min(px(h_norm), sh - 72)
                 min_w, min_h = px(min_w), px(min_h)
             self.geometry(f"{w}x{h_norm}")
@@ -106,12 +117,12 @@ class SondaApp(tk.Tk):
                 self._scale_fonts(ch)
 
     def _scale_child_pixels(self, ch):
-            """Compensa el DPI en padx/pady numericos (pixeles) de widgets tk. Linux: no hace nada."""
+            """Compensate the DPI in numeric padx/pady (pixels) of tk widgets. Linux: does nothing."""
             if dpi_factor() == 1.0 and not hasattr(ch, "_base_px"):
                 return
             if not hasattr(ch, "_base_px"):
                 base = {}
-                for opt in ("padx", "pady"):   # wraplength NO: tab_flash lo ajusta dinamicamente al ancho del contenedor
+                for opt in ("padx", "pady"):   # not wraplength: tab_flash adjusts it dynamically to the container width
                     try:
                         v = str(ch.cget(opt)).strip()
                         if v.replace(".", "", 1).isdigit() and float(v) > 0:
@@ -307,8 +318,8 @@ class SondaApp(tk.Tk):
             for attr, val in tab.__dict__.items():
                 if not attr.startswith("_") and attr != "app" and not hasattr(self, attr):
                     setattr(self, attr, val)
-        self.bind("<Control-q>", lambda e: None if self.busy else self.destroy())
-        btn_exit = tk.Button(self.sidebar, text="⏻  " + self.tr("GUI_BTN_EXIT", "Exit"), anchor="w", padx=16, pady=10, bd=0, command=lambda: None if self.busy else self.destroy())
+        self.bind("<Control-q>", lambda e: self._request_close())
+        btn_exit = tk.Button(self.sidebar, text="⏻  " + self.tr("GUI_BTN_EXIT", "Exit"), anchor="w", padx=16, pady=10, bd=0, command=self._request_close)
         btn_exit.pack(side="bottom", fill="x", pady=(2, 8))
         self.nav_btns["exit"] = btn_exit
         btn_help = tk.Button(self.sidebar, text="❓  " + self.tr("GUI_BTN_HELP", "Help & Repo"), anchor="w", padx=16, pady=10, bd=0, command=self._show_help)

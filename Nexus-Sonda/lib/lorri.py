@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [EASTER EGG - lorri.py] lorri counts the APA chain, spots a partition smaller than 128 MiB and pulls the fire alarm: "Somebody shrank it!"
 """LORRI - looks at a disk from a distance and, only when needed and with permission, repairs a lost header.
 
 Like the LORRI camera on New Horizons, it only looks by default. Scope:

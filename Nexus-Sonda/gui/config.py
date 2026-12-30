@@ -10,7 +10,6 @@ else:
     GUI_DIR = Path(__file__).resolve().parent
     ROOT_DIR = GUI_DIR.parent
 SONDA_PY = ROOT_DIR / "bin" / "nexus-sonda.py"
-NOTRASH_BIN = ROOT_DIR / "lib" / "notrash.sh"
 FETCH_BIN = ROOT_DIR / "lib" / "fetch_release.py"
 LANG_DIR = ROOT_DIR / "share" / "lang"
 ICON_FILE = (ROOT_DIR / "share/icons/nexus-sonda-icon.png") if (ROOT_DIR / "share/icons/nexus-sonda-icon.png").exists() else (ROOT_DIR / "nexus-sonda.png")
@@ -32,17 +31,17 @@ THEMES = {
     },
 }
 
-# ── Compensación del DPI nativo de Windows ───────────────────────────────────
-# Tk escala las fuentes (puntos) con el DPI del sistema, pero las dimensiones en píxeles
-# (PillButton, padx/pady, anchos) no. En Windows con pantalla al 125 %/150 % eso descuadra los
-# perfiles Pequeño/Mediano/Grande respecto a Linux. Pasa por px() toda dimensión en píxeles.
-# Si el proceso NO es consciente del DPI, Windows devuelve 96 -> factor 1.0 (nada que compensar).
+# ── Compensation for Windows' native DPI ───────────────────────────────────
+# Tk scales fonts (points) with the system DPI, but pixel dimensions (PillButton, padx/pady,
+# widths) are not. On Windows with the screen at 125 %/150 % that throws the Small/Medium/Large
+# profiles off compared with Linux. Every pixel dimension goes through px().
+# If the process is NOT DPI-aware, Windows returns 96 -> factor 1.0 (nothing to compensate).
 
 _DPI_CFG: dict = {}
 
 
 def set_dpi_cfg(cfg: dict) -> None:
-    """Registra la cfg de la app para que px()/dpi_factor() respeten DPI_FACTOR sin pasarla siempre."""
+    """Register the app cfg so that px()/dpi_factor() honour DPI_FACTOR without passing it every time."""
     global _DPI_CFG
     _DPI_CFG = cfg if isinstance(cfg, dict) else {}
 
@@ -52,7 +51,7 @@ def _is_windows() -> bool:
 
 
 def _read_win_dpi(hwnd=None) -> int:
-    """DPI que Windows reporta a este proceso (0 si no se puede leer). Sin caché: puede cambiar."""
+    """DPI that Windows reports to this process (0 if it cannot be read). Not cached: it can change."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
@@ -78,8 +77,8 @@ def _read_win_dpi(hwnd=None) -> int:
 
 
 def dpi_factor(cfg: dict | None = None, hwnd=None) -> float:
-    """Factor DPI nativo (1.0 = 96 DPI). Linux/macOS siempre 1.0.
-    cfg["DPI_FACTOR"]: "auto" (por defecto), "off" o un número (p. ej. "1.25") para forzarlo."""
+    """Native DPI factor (1.0 = 96 DPI). Linux/macOS always 1.0.
+    cfg["DPI_FACTOR"]: "auto" (default), "off" or a number (e.g. "1.25") to force it."""
     cfg = _DPI_CFG if cfg is None else cfg
     mode = str(cfg.get("DPI_FACTOR", "auto")).strip().lower()
     if mode in ("off", "false", "no", "0"):
@@ -99,8 +98,8 @@ def dpi_factor(cfg: dict | None = None, hwnd=None) -> float:
 
 
 def ui_adjust(cfg: dict | None = None) -> float:
-    """Ajuste fino del tamano de fuentes/widgets. UI_ADJUST=auto|<numero> en settings.conf.
-    Por defecto 1.0 en todas las plataformas; la diferencia Windows/Linux ya esta en las tablas de app.py."""
+    """Fine adjustment of font/widget size. UI_ADJUST=auto|<number> in settings.conf.
+    Default 1.0 on every platform; the Windows/Linux difference is already in the tables of app.py."""
     cfg = _DPI_CFG if cfg is None else cfg
     v = str(cfg.get("UI_ADJUST", "auto")).strip().lower()
     if v in ("auto", ""):
@@ -112,12 +111,12 @@ def ui_adjust(cfg: dict | None = None) -> float:
 
 
 def px(value, cfg: dict | None = None, hwnd=None) -> int:
-    """Píxeles lógicos (como en Linux a 96 DPI) -> píxeles físicos en esta pantalla."""
+    """Logical pixels (as on Linux at 96 DPI) -> physical pixels on this screen."""
     return max(1, int(round(float(value) * dpi_factor(cfg, hwnd))))
 
 
 TAG_FREE = "[FREE]"            # marcador interno de unidad elegible
-TAG_PROTECTED = "[OS PROTECTED]"  # marcador interno de unidad del sistema
+TAG_PROTECTED = "[OS PROTECTED]"  # internal marker for a system drive
 
 def get_paths():
     if IS_PORTABLE:
@@ -197,8 +196,8 @@ def duck_say(msg: str) -> str:
 
 
 def pick_self_update_asset(assets, tag, windows, appimage_path=""):
-    """Fichero de la release que ofrece la autoactualizacion. En Linux respeta la variante en uso (System o Portable), que sale del
-    nombre del AppImage en ejecucion; si no se sabe, System. En Windows, el primer .exe o .zip de la release."""
+    """Release file offered by self-update. On Linux it follows the variant in use (System or Portable), taken from the
+    name of the running AppImage; if unknown, System. On Windows, the first .exe or .zip of the release."""
     names = [str(a.get("name", "")) for a in (assets or [])]
     if windows:
         return next((n for n in names if n.lower().endswith((".exe", ".zip"))), "") or "nexus-sonda.exe"
@@ -208,8 +207,8 @@ def pick_self_update_asset(assets, tag, windows, appimage_path=""):
 
 
 def ver_key(v_str):
-    """Clave de orden de una version: las estables van por encima de sus preliminares (0.5.0 > 0.5.0-rc3) y las preliminares se
-    ordenan por tipo (alpha < beta < rc) y por numero, tambien de dos cifras (rc.10 > rc.9)."""
+    """Sort key of a version: stable ones rank above their pre-releases (0.5.0 > 0.5.0-rc3) and pre-releases are
+    ordered by kind (alpha < beta < rc) and by number, also with two digits (rc.10 > rc.9)."""
     import re
     v = str(v_str).strip().lstrip("vV")
     base, _, pre = v.partition("-")
@@ -220,8 +219,8 @@ def ver_key(v_str):
 
 
 def best_self_update(rels, current_version):
-    """Release que ofrece la autoactualizacion, o None. Una version estable solo recibe ofertas de versiones estables; quien usa una
-    preliminar (alpha, beta, rc) ve tambien las preliminares. Una release marcada como preliminar en GitHub cuenta como tal."""
+    """Release offered by self-update, or None. A stable version only gets offers of stable versions; whoever runs a
+    pre-release (alpha, beta, rc) also sees pre-releases. A release marked as pre-release on GitHub counts as one."""
     cur_pre = "-" in str(current_version).strip().lstrip("vV")
 
     def is_pre(r):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Doble clic en un cajon = pulsar su boton, una sola vez y sin saltarse nada."""
+"""Double click on a card = press its button, only once and skipping nothing."""
 import re
 import sys
 from pathlib import Path
@@ -20,10 +20,10 @@ def test_a_second_trigger_inside_the_window_is_dropped_and_one_after_it_passes()
     g = OnceGuard(window=1.5, clock=lambda: t[0])
     assert g.allow() is True
     t[0] += 0.2
-    assert g.allow() is False            # el triple clic llega como otro doble clic
+    assert g.allow() is False            # a triple click arrives as another double click
     t[0] += 0.5
     assert g.allow() is False
-    t[0] += 1.0                          # ya paso la ventana desde el primer disparo
+    t[0] += 1.0                          # the window has already passed since the first trigger
     assert g.allow() is True
 
 
@@ -43,7 +43,7 @@ def test_the_double_click_only_presses_the_existing_button_after_the_safety_chec
     _, h = _handler()
     assert h.index('getattr(self, "busy", False)') < h.index("self._dbl_guard.allow()") < h.index("btn.cmd()")
     assert "btn.state[\"enabled\"]" in h
-    # No abre ningun flujo propio: no escribe, no formatea y no llama al motor
+    # It opens no flow of its own: it does not write, does not format and does not call the engine
     for forbidden in ("popen_elevated", "_run_flash_worker", "subprocess", "--flash", "--update", "ask_inline"):
         assert forbidden not in h, forbidden
 
@@ -54,7 +54,7 @@ def _extras():
 
 def test_each_extras_card_double_click_runs_the_function_of_its_own_button():
     t = _extras()
-    # el boton y el doble clic del cajon llaman a la misma funcion
+    # the button and the card's double click call the same function
     assert 'self.run_notrash, bg="#059669"' in t and "(card, row, left, t_lbl, d_lbl), self.run_notrash)" in t
     assert 'self.run_psxcore_setup, bg="#2563eb"' in t and "(card2, row2, left2, t_lbl2, d_lbl2), self.run_psxcore_setup)" in t
     assert "self._dbl_guard = OnceGuard()" in t

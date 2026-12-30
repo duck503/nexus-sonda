@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""--fix-checksum en Windows (visto en el VHD, 29 Dic 2026): fallaba al final con "'_WinRawStreamAdapter' has no attribute 'flush'",
-y la apertura del adaptador no debe cambiar: la usa tambien el flasheo (subproceso 'iris --fix-checksum')."""
+"""--fix-checksum on Windows (seen on the VHD): it failed at the end with "'_WinRawStreamAdapter' has no attribute 'flush'",
+and the way the adapter is opened must not change: flashing uses it too (subprocess 'iris --fix-checksum')."""
 import struct
 import sys
 from pathlib import Path
@@ -12,7 +12,7 @@ import ssr  # noqa: E402
 
 
 class FakeDev:
-    """Disco de 1 MiB en memoria con la misma interfaz que Win32RawDevice (sin fileno, como el real)."""
+    """1 MiB in-memory disk with the same interface as Win32RawDevice (no fileno, like the real one)."""
     def __init__(self, sec0):
         self.data = bytearray(1 << 20); self.data[:512] = sec0
         self.size_bytes = len(self.data); self.pos = 0; self.flushed = 0
@@ -52,8 +52,8 @@ def test_the_repair_finishes_and_leaves_a_valid_checksum(monkeypatch):
 
 
 def test_the_adapter_keeps_the_open_mode_validated_in_0_5_0(monkeypatch):
-    # El flasheo y la actualizacion llaman a 'iris --fix-checksum' como subproceso: con clean=False el flasheo en un VHD
-    # termino con el checksum invalido (29 Dic 2026). Se mantiene la apertura validada (clean por defecto).
+    # Flashing and updating call 'iris --fix-checksum' as a subprocess: with clean=False the flash on a VHD
+    # ended with an invalid checksum. The validated way of opening is kept (clean by default).
     _, opened, _ = _run(monkeypatch, _broken_sector0())
     assert opened and all(o["clean"] is True for o in opened), opened
 
@@ -61,4 +61,4 @@ def test_the_adapter_keeps_the_open_mode_validated_in_0_5_0(monkeypatch):
 def test_only_sector_zero_is_touched(monkeypatch):
     sec0 = _broken_sector0()
     dev, _, _ = _run(monkeypatch, sec0)
-    assert bytes(dev.data[4:512]) == sec0[4:512] and not any(dev.data[512:])   # solo cambian los 4 bytes del checksum
+    assert bytes(dev.data[4:512]) == sec0[4:512] and not any(dev.data[512:])   # only the 4 bytes of the checksum change

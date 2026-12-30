@@ -8,10 +8,11 @@ import sys
 import tkinter as tk
 from tkinter import messagebox
 import config as _cfg
+from worker_safety import run_safely, ask_in_main
 
 _TR = None
 def set_translator(fn):
-    """La app registra su traductor (tr) para los helpers de este modulo sin acceso a la pestana."""
+    """The app registers its translator (tr) for the helpers of this module that have no access to the tab."""
     global _TR
     _TR = fn
 def _t(key, default, **kw):
@@ -223,8 +224,8 @@ def pick_file(title=None, patterns=("*.img", "*.xz", "*.zip", "*.7z", "*.gz"), l
     return filedialog.askopenfilename(title=title, filetypes=[(label, pat_str), ("All", "*.*")]) or ""
 
 def extract_hybrid_archive(img: str) -> tuple[str, str]:
-    """Descomprime una imagen HIBRIDA comprimida (zip, xz, 7z, tar.gz) a un directorio temporal junto al archivo (o en SONDA_TMPDIR)
-    para que Iris pueda mirar su exFAT. Devuelve (ruta_del_img, directorio_temporal). Si algo falla, borra el temporal y relanza."""
+    """Extract a COMPRESSED HYBRID image (zip, xz, 7z, tar.gz) into a temporary directory next to the file (or in SONDA_TMPDIR)
+    so that Iris can look at its exFAT. Returns (path_of_img, temporary_directory). If anything fails, it deletes the temporary and re-raises."""
     import tempfile, zipfile
     _lib = str(Path(__file__).resolve().parent.parent / "lib")
     if _lib not in sys.path:
@@ -266,14 +267,14 @@ def extract_hybrid_archive(img: str) -> tuple[str, str]:
         raise
 
 def remove_extracted(tmp: str) -> None:
-    """Borra el temporal creado por extract_hybrid_archive (solo si lleva su prefijo)."""
+    """Delete the temporary created by extract_hybrid_archive (only if it carries its prefix)."""
     if tmp and os.path.basename(os.path.normpath(tmp)).startswith(".gd_ext_") and os.path.isdir(tmp):
         shutil.rmtree(tmp, ignore_errors=True)
 
 def resolve_custom_iris_plan(parent, det: dict, tr_fn):
     arch = det.get("architecture", "UNKNOWN_OR_NON_APA")
     prof = det.get("profile", "unknown")
-    has_data = bool(det.get("part3_has_folders", False))   # la senal es una carpeta; un fichero suelto no basta
+    has_data = bool(det.get("part3_has_folders", False))   # the signal is a folder; a loose file is not enough
     if arch == "PURE_APA_NATIVE":
         return {"action": "flash", "flag": "--flash", "label": tr_fn("GUI_IRIS_PURE_APA", "Pure APA detected"), "status": tr_fn("GUI_IRIS_MSG_PURE", "🔭 Pure APA detected — flashing...")}
     if has_data:
@@ -430,15 +431,13 @@ def prep_dl_nexus_worker(tab, sel_drv: str, dev: str, mode_flag: str = "--flash-
         is_latest = bool(tag and c_tag == tag)
         unk = tab.tr("GUI_CACHE_UNKNOWN", "unknown")
         v_txt = tab.tr("GUI_CACHE_LATEST", "latest version ({tag})").format(tag=tag) if is_latest else tab.tr("GUI_CACHE_LOCAL", "local cached image (online: {tag})").format(tag=tag or unk)
-        ans = [None]; ev = threading.Event()
-        tab.after(0, lambda: (ans.__setitem__(0, messagebox.askyesnocancel(tab.tr("GUI_CACHE_T", "PSBBN Nexus cache"), tab.tr("GUI_CACHE_ASK_ONE", "You already have {what}:\n{name}\n\n• Yes: Reuse the cached image\n• No: Download again from GitHub\n• Cancel: Abort").format(what=v_txt, name=c_path.name))), ev.set()))
-        ev.wait()
-        if ans[0] is None:
+        answer = ask_in_main(tab, lambda: messagebox.askyesnocancel(tab.tr("GUI_CACHE_T", "PSBBN Nexus cache"), tab.tr("GUI_CACHE_ASK_ONE", "You already have {what}:\n{name}\n\n• Yes: Reuse the cached image\n• No: Download again from GitHub\n• Cancel: Abort").format(what=v_txt, name=c_path.name), parent=tab.app))
+        if answer is None:        # Cancel, or the dialog could not be shown
             tab.after(0, lambda: (tab._set_busy(False), tab.status_lbl.config(text=tab.tr("GUI_READY", "Ready.")))); return
-        if ans[0]:
+        if answer:
             reuse_path = str(c_path)
     elif cached_imgs:
-        pick_res = ["cancel"]; ev = threading.Event()
+        pick_res = ["cancel"]
         def _ask_cache_combo():
             from tkinter import ttk
             th = config.THEMES.get(tab.cfg.get("THEME", "dark"), config.THEMES["dark"])
@@ -455,28 +454,30 @@ def prep_dl_nexus_worker(tab, sel_drv: str, dev: str, mode_flag: str = "--flash-
             ]
             def_idx = next((i for i, p in enumerate(cached_imgs) if p.name == entry.get("file")), 0)
             sel_v = tk.StringVar(value=opts[def_idx])
-            dlg._sel_v = sel_v   # referencia viva: si Python libera la StringVar, el combobox se queda en blanco
+            dlg._sel_v = sel_v   # live reference: if Python frees the StringVar, the combobox goes blank
             cb = ttk.Combobox(dlg, textvariable=sel_v, values=opts, state="readonly", width=62, font=("Sans", 9))
             cb.current(def_idx)
             cb.pack(fill="x", pady=(0, 14))
             bf = tk.Frame(dlg, bg=th["bg"]); bf.pack(fill="x")
             def _done(val):
-                pick_res[0] = val; dlg.destroy(); ev.set()
+                pick_res[0] = val; dlg.destroy()
             tk.Button(bf, text=tab.tr("GUI_CACHE_USE", "✔ Use selected"), bg="#2563eb", fg="#ffffff", font=("Sans", 9, "bold"), padx=12, pady=5, cursor="hand2", command=lambda: _done(str(cached_imgs[max(0, cb.current())]))).pack(side="left", padx=(0, 8))
             tk.Button(bf, text=tab.tr("GUI_CACHE_NEW", "⬇ Download new"), bg="#059669", fg="#ffffff", font=("Sans", 9, "bold"), padx=12, pady=5, cursor="hand2", command=lambda: _done("download")).pack(side="left", padx=(0, 8))
             tk.Button(bf, text=tab.tr("GUI_CANCEL", "Cancel"), bg="#334155", fg="#ffffff", font=("Sans", 9), padx=10, pady=5, cursor="hand2", command=lambda: _done("cancel")).pack(side="right")
             dlg.bind("<Escape>", lambda e: _done("cancel"))
+            dlg.protocol("WM_DELETE_WINDOW", lambda: _done("cancel"))      # the "X" of the window used to leave the worker waiting forever
             dlg.update_idletasks()
             px = tab.app.winfo_rootx() + max(0, (tab.app.winfo_width() - dlg.winfo_reqwidth()) // 2)
             py = tab.app.winfo_rooty() + max(0, (tab.app.winfo_height() - dlg.winfo_reqheight()) // 2)
             dlg.geometry(f"+{px}+{py}")
             dlg.grab_set()
-        tab.after(0, _ask_cache_combo)
-        ev.wait()
-        if pick_res[0] == "cancel":
+            dlg.wait_window()          # modal: returns when the dialog is destroyed (any way), pick_res holds the choice
+            return pick_res[0]
+        choice = ask_in_main(tab, _ask_cache_combo, default="cancel")
+        if choice == "cancel":
             tab.after(0, lambda: (tab._set_busy(False), tab.status_lbl.config(text=tab.tr("GUI_READY", "Ready.")))); return
-        if pick_res[0] != "download":
-            reuse_path = pick_res[0]
+        if choice != "download":
+            reuse_path = choice
             p_sel = Path(reuse_path)
             idx_data[c_key] = {"repo": repo, "edition": kw, "tag": file_tags.get(p_sel.name) or tag, "file": p_sel.name}
             try: idx_f.write_text(json.dumps(idx_data, indent=2) + "\n", encoding="utf-8")
@@ -505,7 +506,7 @@ def prep_dl_nexus_worker(tab, sel_drv: str, dev: str, mode_flag: str = "--flash-
                 if not messagebox.askokcancel(tab.tr("GUI_UPD_EXP_T", "Nexus Sonda — Update [EXPERIMENTAL]"), tab.tr("GUI_UPD_EXP_DL", "⚠️ [EXPERIMENTAL] Update without formatting\n\n🔭 Iris detected drive: {dev} (Hybrid APA + exFAT)\n• Download: PSBBN Nexus ({kw})\n\nOnly the system will be updated; your games partition is not touched.\nClick OK if this is correct or Cancel to abort.").format(dev=p_dev, kw=kw), icon="warning", parent=tab.app):
                     return
             desc_txt = tab.tr("GUI_UPD_DESC_DL", "Download ({kw}) and update WITHOUT formatting").format(kw=kw) if is_upd else tab.tr("GUI_FLASH_DESC_DL", "Download ({kw}) and format the whole drive").format(kw=kw)
-            tab.ask_inline(sel_drv, desc_txt, lambda: (tab._set_busy(True), tab.prog_var.set(0), tab.status_lbl.config(text=tab.tr("GUI_DOWNLOADING_NEXUS", "Downloading PSBBN Nexus...")), threading.Thread(target=run_dl_nexus_worker, args=(tab, dev, tag, mode_flag), daemon=True).start()))
+            tab.ask_inline(sel_drv, desc_txt, lambda: (tab._set_busy(True), tab.prog_var.set(0), tab.status_lbl.config(text=tab.tr("GUI_DOWNLOADING_NEXUS", "Downloading PSBBN Nexus...")), threading.Thread(target=lambda: run_safely(tab, run_dl_nexus_worker, tab, dev, tag, mode_flag, log=tab.log, on_error=tab._worker_failed), daemon=True).start()))
     tab.after(0, _confirm_step)
 
 def run_dl_nexus_worker(tab, dev: str, tag: str = "", mode_flag: str = "--flash-nexus"):

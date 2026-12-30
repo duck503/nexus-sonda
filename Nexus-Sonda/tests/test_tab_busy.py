@@ -1,6 +1,6 @@
-"""Python 3.13+ anade a TODOS los widgets de Tk un metodo llamado "busy". Las pestañas reenvian a la app lo que no
-tienen (__getattr__ solo actua si el atributo no existe), asi que "self.busy" devolvia ese metodo: siempre verdadero.
-Resultado: los cajones de Flasheo y Extras dejaban de responder (se detecto con Python 3.14 en Mint 27)."""
+"""Python 3.13+ adds to ALL Tk widgets a method called "busy". The tabs forward to the app whatever they
+do not have (__getattr__ only acts if the attribute does not exist), so "self.busy" returned that method: always true.
+Result: the Flash and Extras cards stopped responding (seen with Python 3.14 on Mint 27)."""
 import ast
 import sys
 from pathlib import Path
@@ -33,7 +33,7 @@ def test_with_tk_available_the_tab_busy_is_a_bool_not_the_tk_method():
         import tkinter as tk
         root = tk.Tk()
     except Exception:
-        return   # sin Tk o sin pantalla (CI): lo anterior ya protege el codigo
+        return   # no Tk or no display (CI): the above already protects the code
     try:
         sys.path.insert(0, str(ROOT / "gui"))
         for fname, cname in TABS.items():

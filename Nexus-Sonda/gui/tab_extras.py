@@ -43,7 +43,7 @@ class ExtrasTab(tk.Frame):
 
     @property
     def busy(self):
-        # Ver FlashTab.busy: desde Python 3.13 "busy" ya existe en cada widget de Tk (es un metodo, siempre verdadero).
+        # See FlashTab.busy: since Python 3.13 "busy" already exists on every Tk widget (it is a method, always true).
         return bool(self.app.busy)
 
     def _build_extras_page(self):
@@ -133,7 +133,7 @@ class ExtrasTab(tk.Frame):
             pass
 
     def _on_extra_double(self, action):
-        # Doble clic = pulsar el boton del cajon: la misma funcion, una sola vez y no durante otra operacion.
+        # Double click = press the card's button: the same function, once, and not during another operation.
         if getattr(self, "busy", False) or not self._dbl_guard.allow():
             return
         action()
@@ -154,13 +154,6 @@ class ExtrasTab(tk.Frame):
         d_lbl.configure(bg=c["card"], fg=c["muted"])
 
     def run_notrash(self):
-        if os.name != "nt" and NOTRASH_BIN.is_file():
-            res = subprocess.run([str(NOTRASH_BIN)], capture_output=True, text=True)
-            out = (res.stdout or res.stderr).strip()
-            self.log(out)
-            (messagebox.showinfo if res.returncode == 0 else messagebox.showerror)(self.tr("GUI_TRASH_T", "Fix Trash"), out)
-            return
-
         target = self._find_nexus_mount(self.tr("GUI_TRASH_T", "Fix Trash"))
         if target is None:
             return

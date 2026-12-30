@@ -1,4 +1,4 @@
-"""Parche de estabilidad 1: auditoria final, O_EXCL en bloque, temporales y fsync por ventanas."""
+"""Stability patch 1: final audit, block O_EXCL, temporaries and fsync by windows."""
 import os, stat, struct, sys, tempfile
 from pathlib import Path
 import pytest
@@ -114,13 +114,13 @@ def _apa_valid(img, n=109):
 def test_final_audit_integration_with_iris(tmp_path, capsys, monkeypatch):
     import goldendisk
     img = _mk_disk(tmp_path)
-    with open(img, "r+b") as f:       # el MBR queda en el sector 0: partimos de el
+    with open(img, "r+b") as f:       # the MBR stays in sector 0: start from it
         sec = bytearray(f.read(512))
     _apa_valid(img)
     with open(img, "r+b") as f:
-        f.seek(446); f.write(bytes(sec[446:512]))   # conserva la tabla MBR sobre la cabecera APA
+        f.seek(446); f.write(bytes(sec[446:512]))   # keeps the MBR table over the APA header
     _apa_valid(img)
-    goldendisk._final_audit(str(img), True, DISK, P3_START, "plain")   # no debe salir
+    goldendisk._final_audit(str(img), True, DISK, P3_START, "plain")   # must not exit
     monkeypatch.setenv("SONDA_FINAL_CHECK", "1")
     with open(img, "r+b") as f:
         f.seek(P3_START * 512 + 3); f.write(b"NOTEXFAT")
@@ -132,7 +132,7 @@ def test_final_audit_integration_with_iris(tmp_path, capsys, monkeypatch):
 
 
 def test_audit_tolerates_os_updated_volume_flags(tmp_path):
-    """Windows monta el volumen y actualiza VolumeFlags/PercentInUse en la copia principal: no es corrupcion."""
+    """Windows mounts the volume and updates VolumeFlags/PercentInUse in the main copy: it is not corruption."""
     img = _mk_disk(tmp_path)
     off = P3_START * 512
     with open(img, "r+b") as f:
@@ -145,5 +145,5 @@ def test_audit_still_detects_real_backup_difference(tmp_path):
     img = _mk_disk(tmp_path)
     off = P3_START * 512
     with open(img, "r+b") as f:
-        f.seek(off + 12 * 512 + 200); f.write(b"\xAB")   # un byte real de la copia de seguridad
+        f.seek(off + 12 * 512 + 200); f.write(b"\xAB")   # a real byte of the backup copy
     assert "exfat_backup_mismatch" in _audit(img, min_p3_start=P3_START)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# [EASTER EGG - iris.py] Voyager IRIS spectrometer guided by Berion's Light (APA-Jail) and guarded by Pink1 & Bucanero's APA Seal.
+# [EASTER EGG - iris.py] IRIS runs `cat lorri.py` to find out what the new crew member really does. (She is not jealous. Just curious.)
 """
 Iris — Universal PSBBN Structural & APA Inspector for Nexus Sonda.
 Incorporates # BLOQUE BALIZA (APA profile detection & checksum validation/repair).
@@ -10,7 +10,7 @@ from pathlib import Path
 __all__ = ["inspect_target", "baliza_analyze_sec0", "baliza_fix_checksum"]
 
 # ==============================================================================
-# BLOQUE BALIZA — Detección de perfil APA y validación/reparación de Checksum
+# BLOQUE BALIZA — APA profile detection and checksum validation/repair
 # ==============================================================================
 def baliza_analyze_sec0(sec0: bytes, profile_override: str = "") -> dict:
     if len(sec0) < 512:
@@ -44,8 +44,8 @@ class _WinRawStreamAdapter:
     r"""File-like sector-aligned adapter over ssr.open_raw_device for Windows \\.\PhysicalDriveN."""
     def __init__(self, path: str, write: bool = False):
         from ssr import open_raw_device
-        # Se deja el comportamiento validado de la 0.5.0 (con 'diskpart clean'): el flasheo y la actualizacion llaman a
-        # 'iris --fix-checksum' como subproceso, y quitarlo hizo fallar el flasheo en un VHD (29 Dic 2026, beta.1).
+        # The behaviour validated in 0.5.0 is kept (with 'diskpart clean'): flashing and updating call
+        # 'iris --fix-checksum' as a subprocess, and removing it made the flash fail on a VHD.
         self._dev = open_raw_device(path, write=write)
         self._pos = 0
         self.size = self._dev.size_bytes
@@ -125,7 +125,7 @@ def baliza_fix_checksum(target: str, profile_override: str = "") -> dict:
     with _open_iris_target(target, "r+b") as f:
         f.write(sec0)
         f.flush()
-        if hasattr(f, "fileno"):      # el adaptador de Windows escribe con WRITE_THROUGH y no tiene descriptor
+        if hasattr(f, "fileno"):      # the Windows adapter writes with WRITE_THROUGH and has no descriptor
             os.fsync(f.fileno())
     return {"schema_version": 2, "status": "ok", "action": "fix-checksum", "profile": prof, "checksum": f"{csum:#010x}"}
 # ==============================================================================
@@ -183,8 +183,8 @@ def _scan_apa_chain(p: str, total_sectors: int):
     return chain, last_end
 
 def _p3_has_folders(f, base: int) -> bool:
-    """Senal de "estructura del desarrollador": hay al menos una carpeta en el indice (la etiqueta, los ficheros
-    y las carpetas ocultas o de sistema, como "System Volume Information", no cuentan)."""
+    """Signal of "developer structure": there is at least one folder in the index (the label, the files
+    and hidden or system folders, such as "System Volume Information", do not count)."""
     try:
         from ssr.exfat import read_exfat_tree
 
@@ -196,7 +196,7 @@ def _p3_has_folders(f, base: int) -> bool:
         return False
 
 def _scan_exfat_root(f, base: int, size_bytes: int) -> dict:
-    """Lee la raiz de la exFAT que empieza en base dentro de f (fichero, dispositivo o memoria)."""
+    """Read the root of the exFAT that starts at base inside f (file, device or memory)."""
     res = {"part3_present": False, "part3_has_data": False, "part3_has_folders": False, "part3_label": ""}
     try:
         f.seek(base)
@@ -244,7 +244,7 @@ def _inspect_exfat_part3(p: str, mbr_parts: list, size_bytes: int, compressed: b
         return res
     base = p3["start"] * 512
     if compressed:
-        return res   # dentro de un comprimido solo se ve el sector 0; la GUI descomprime las hibridas y vuelve a mirar
+        return res   # inside an archive only sector 0 is seen; the GUI extracts hybrids and looks again
     if size_bytes < base + 65536:
         return res
     try:

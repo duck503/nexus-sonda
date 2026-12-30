@@ -49,6 +49,8 @@ Aliases kept for compatibility: `--flash`, `--flash-nexus`, `--flash-custom` →
 | `--json` / `--plain` / `--human` | all | Output format (`--plain` also accepts `-q`, `--quiet`) |
 | `--include-system` | `--list-disks` | Also list OS-protected drives (never writable) |
 
+Before a clean flash opens the drive, the engine reads the profile and the `--tpl` template. If either is missing (template) or damaged, it exits with code 3 and `error_code` `profile_unreadable:<name>`, `template_not_found:<file>` or `template_unreadable:<file>`; nothing has been written.
+
 ---
 
 ## 2. Step-by-step workflow

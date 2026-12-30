@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Doble clic en un cajon de la pestana de flasheo: hace lo mismo que el boton de ese cajon, una sola vez.
+"""Double click on a card of the flash tab: does the same as that card's button, only once.
 
-Sin tkinter, para poder probarlo. La GUI no tiene un flujo nuevo: el doble clic pulsa el boton que ya existe."""
+No tkinter, so it can be tested. The GUI has no new flow: the double click presses the button that already exists."""
 import time
 
-# Cajones cuyo boton es «Descargar y flashear» o «Descargar / Lanzar»; el resto usa «Flashear imagen local».
+# Cards whose button is "Download & Flash" or "Download / Launch"; the rest use "Flash local image".
 DOWNLOAD_CARDS = ("universal", "definitive", "renavi")
 
 
 def card_action(cid: str) -> str:
-    """'download' (boton btn_dl) o 'local' (boton btn_fl) segun el cajon."""
+    """'download' (button btn_dl) or 'local' (button btn_fl) depending on the card."""
     return "download" if cid in DOWNLOAD_CARDS else "local"
 
 
 class OnceGuard:
-    """Deja pasar un disparo y descarta los siguientes dentro de la ventana.
+    """Let one trigger through and drop the following ones inside the window.
 
-    Un triple clic en Tk vuelve a llegar como doble clic: sin esto lanzaria la accion dos veces."""
+    A triple click in Tk arrives again as a double click: without this it would launch the action twice."""
 
     def __init__(self, window: float = 1.5, clock=time.monotonic):
         self.window, self.clock, self._last = window, clock, None

@@ -1,8 +1,8 @@
-"""Lector del arbol de carpetas exFAT (plantillas .bin y estructura de imagenes integradas).
+"""Reader of the exFAT folder tree (.bin templates and structure of integrated images).
 
-Los volumenes de prueba se construyen byte a byte en memoria con un constructor independiente del formateador,
-asi se ejercitan casos que el formateador del proyecto nunca genera: carpetas de varios clusters con cadena FAT,
-carpetas contiguas (NoFatChain), bucles en la FAT y volumenes grandes con el monton de clusters lejos del inicio.
+The test volumes are built byte by byte in memory with a builder independent of the formatter,
+so they exercise cases that the project formatter never generates: folders of several clusters with a FAT chain,
+contiguous folders (NoFatChain), loops in the FAT and large volumes with the cluster heap far from the start.
 """
 import os
 import struct
@@ -95,7 +95,7 @@ class TestTreeReader(unittest.TestCase):
         self.assertEqual(lbl, "DEVLAB")
         self.assertEqual(clus, 4096)
         self.assertEqual(set(dirs), exp)
-        self.assertEqual(len(dirs), len(exp))             # sin duplicados
+        self.assertEqual(len(dirs), len(exp))             # no duplicates
 
     def test_names_that_exfat_forbids_or_hides_are_ignored(self):
         v, _ = sample_volume()
@@ -133,14 +133,14 @@ class TestTreeReader(unittest.TestCase):
         self.assertEqual(read_exfat_tree(lambda o, n: b"")[:2], ("", []))
         self.assertEqual(read_exfat_tree(lambda o, n: os.urandom(n))[:2], ("", []))
         v, _ = sample_volume()
-        cut = bytes(v.b)[: v.heap_off * 512 + 4096]     # imagen cortada justo despues del primer cluster
+        cut = bytes(v.b)[: v.heap_off * 512 + 4096]     # image cut right after the first cluster
         lbl, dirs, _ = read_exfat_tree(lambda o, n: cut[o : o + n])
         self.assertTrue(set(dirs) <= {f"F{i:02d}" for i in range(60)} | {"NOFAT", "CHAINED"})
 
     def test_directory_count_is_capped_and_reported(self):
         n = TREE_MAX_DIRS + 500
         v = MemVolume(nclus=400)
-        sets = [_label("BIG")] + [_set(f"D{i:05d}") for i in range(n)]    # 96 B cada una: ~ 120 clusters de 4 KiB
+        sets = [_label("BIG")] + [_set(f"D{i:05d}") for i in range(n)]    # 96 B each: ~ 120 clusters of 4 KiB
         v.write_dir(list(range(2, 2 + 130)), b"".join(sets))
         info = {}
         _, dirs, _ = read_exfat_tree(v.reader(), 0, info)
@@ -150,7 +150,7 @@ class TestTreeReader(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "usa ficheros como dispositivos (solo POSIX)")
 class TestLargeVolume(unittest.TestCase):
-    """El monton de clusters de un volumen grande empieza a decenas de MiB: antes no se leia nada pasados ~160 GiB."""
+    """The cluster heap of a large volume starts tens of MiB in: before, nothing was read past ~160 GiB."""
 
     def _check(self, gib):
         from ssr.rawdev import open_raw_device
@@ -184,7 +184,7 @@ class TestLargeVolume(unittest.TestCase):
 
 
 def _disk_with_volume(tmp, vol: MemVolume, p3_start=2048):
-    """Fichero con MBR (particion 3 en p3_start) y el volumen en memoria colocado ahi."""
+    """File with MBR (partition 3 at p3_start) and the in-memory volume placed there."""
     path = Path(tmp) / "d.img"
     sec0 = bytearray(512)
     struct.pack_into("<B3sB3sII", sec0, 446 + 32, 0, b"\xfe\xff\xff", 7, b"\xfe\xff\xff", p3_start, len(vol.b) // 512)
@@ -198,7 +198,7 @@ def _disk_with_volume(tmp, vol: MemVolume, p3_start=2048):
 
 
 class TestIrisFolderSignal(unittest.TestCase):
-    """part3_has_folders: la senal de que una imagen trae su propia estructura (la etiqueta y los ficheros no cuentan)."""
+    """part3_has_folders: the signal that an image brings its own structure (the label and the files do not count)."""
 
     def _detect(self, entries):
         import iris
@@ -225,10 +225,10 @@ class TestIrisFolderSignal(unittest.TestCase):
 
 
 class TestGuiDecision(unittest.TestCase):
-    """La GUI solo evita preguntar si la imagen trae carpetas; un fichero suelto o una exFAT vacia piden perfil o plantilla."""
+    """The GUI only skips asking when the image brings folders; a loose file or an empty exFAT ask for a profile or template."""
 
     def setUp(self):
-        # Solo se ejercita la rama que decide (no dibuja nada): si este entorno no tiene tkinter, se importa con un sustituto vacio.
+        # Only the deciding branch is exercised (it draws nothing): if this environment has no tkinter, it is imported with an empty stand-in.
         import types
         self._added = []
         try:
@@ -267,7 +267,7 @@ class TestGuiDecision(unittest.TestCase):
         self.workers.tk = type("TkStop", (), {"Toplevel": staticmethod(lambda *a, **k: asked.append("dialogo") or (_ for _ in ()).throw(RuntimeError("pregunta")))})
         with self.assertRaises(RuntimeError):
             self.plan({"architecture": "HYBRID_APA_EXFAT", "profile": "nexus", "part3_has_data": True, "part3_has_folders": False})
-        self.assertEqual(asked, ["dialogo"])      # con perfil conocido: abre el dialogo perfil / plantilla
+        self.assertEqual(asked, ["dialogo"])      # with a known profile: opens the profile / template dialog
 
     def test_hybrid_with_unknown_profile_asks_for_a_template(self):
         asked = []
@@ -277,7 +277,7 @@ class TestGuiDecision(unittest.TestCase):
 
 
 class TestExtractHybridArchive(TestGuiDecision):
-    """La GUI descomprime las hibridas comprimidas a un temporal y vuelve a pasar Iris sobre el .img (no se escribe nada fuera del temporal)."""
+    """The GUI extracts compressed hybrids to a temporary file and runs Iris on the .img again (nothing is written outside the temporary)."""
 
     def _pack(self, entries, kind):
         import lzma, tarfile, zipfile

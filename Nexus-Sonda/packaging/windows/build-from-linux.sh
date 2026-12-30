@@ -11,36 +11,36 @@ export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-nexus-sonda}"
 export WINEDEBUG="-all"
 
 if ! command -v wine >/dev/null 2>&1; then
-    echo "[ERROR] Wine no esta instalado. Instalalo con: sudo apt update && sudo apt install -y wine64"
+    echo "[ERROR] Wine is not installed. Install it with: sudo apt update && sudo apt install -y wine64"
     exit 1
 fi
 
 if ! wine python --version >/dev/null 2>&1; then
-    echo "[1/3] Configurando Python 3.12 para Windows dentro de Wine ($WINEPREFIX)..."
+    echo "[1/3] Setting up Python 3.12 for Windows inside Wine ($WINEPREFIX)..."
     mkdir -p /tmp/sonda-wine-setup
     PY_URL="https://"
     PY_URL="${PY_URL}www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
     curl -fL "$PY_URL" -o /tmp/sonda-wine-setup/python-installer.exe
-    # Verificacion de integridad: fija PY_SHA256 con el hash publicado por python.org
-    # (o calculado por ti sobre una descarga verificada con la firma GPG/Sigstore).
+    # Integrity check: set PY_SHA256 to the hash published by python.org
+    # (or computed by you over a download verified with the GPG/Sigstore signature).
     PY_GOT="$(sha256sum /tmp/sonda-wine-setup/python-installer.exe | cut -d' ' -f1)"
     if [ -n "${PY_SHA256:-}" ]; then
         if [ "$PY_GOT" != "$PY_SHA256" ]; then
-            echo "ERROR: SHA-256 del instalador de Python no coincide ($PY_GOT)." >&2
+            echo "ERROR: SHA-256 of the Python installer does not match ($PY_GOT)." >&2
             rm -rf /tmp/sonda-wine-setup; exit 1
         fi
     elif [ "${ALLOW_UNPINNED:-0}" != "1" ]; then
-        echo "ERROR: define PY_SHA256=<hash> (hash obtenido: $PY_GOT) o ALLOW_UNPINNED=1 bajo tu riesgo." >&2
+        echo "ERROR: set PY_SHA256=<hash> (hash obtained: $PY_GOT) or ALLOW_UNPINNED=1 at your own risk." >&2
         rm -rf /tmp/sonda-wine-setup; exit 1
     fi
     wine /tmp/sonda-wine-setup/python-installer.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0
     rm -rf /tmp/sonda-wine-setup
 fi
 
-echo "[2/3] Verificando PyInstaller, Pillow y certifi en Wine..."
+echo "[2/3] Checking PyInstaller, Pillow and certifi in Wine..."
 wine python -m pip install --quiet --upgrade pip pyinstaller pillow certifi
 
-echo "[3/3] Compilando dist/nexus-sonda.exe desde Linux..."
+echo "[3/3] Building dist/nexus-sonda.exe from Linux..."
 wine python -m PyInstaller --clean --noconfirm packaging/windows/nexus-sonda.spec
 
 if [ -f "dist/nexus-sonda.exe" ]; then
@@ -52,6 +52,7 @@ if [ -f "dist/nexus-sonda.exe" ]; then
     [ -d "${ROOT_DIR}/share/licenses" ] && cp -f "${ROOT_DIR}/share/licenses/"* "${STAGE_DIR}/" 2>/dev/null || true
     if [ -f "${ROOT_DIR}/PORTADA.md" ]; then
         cp -f "${ROOT_DIR}/PORTADA.md" "${STAGE_DIR}/README.md"
+        for l in es pt; do [ -f "${ROOT_DIR}/PORTADA.${l}.md" ] && cp -f "${ROOT_DIR}/PORTADA.${l}.md" "${STAGE_DIR}/README.${l}.md"; done
     elif [ -f "${ROOT_DIR}/docs/README.md" ]; then
         cp -f "${ROOT_DIR}/docs/README.md" "${STAGE_DIR}/README.md"
     fi
@@ -70,13 +71,13 @@ if [ -f "dist/nexus-sonda.exe" ]; then
         fi
     )
     echo "=========================================="
-    echo "[OK] Ejecutable (GUI):     $ROOT_DIR/dist/nexus-sonda.exe"
-    [ -f dist/nexus-sonda-cli.exe ] && echo "[OK] Ejecutable (consola): $ROOT_DIR/dist/nexus-sonda-cli.exe"
-    echo "[OK] Paquete ZIP Windows: $ROOT_DIR/$WIN_ZIP"
-    echo "[OK] Hashes unificados en dist/SHA256SUMS.txt:"
+    echo "[OK] Executable (GUI):     $ROOT_DIR/dist/nexus-sonda.exe"
+    [ -f dist/nexus-sonda-cli.exe ] && echo "[OK] Executable (console): $ROOT_DIR/dist/nexus-sonda-cli.exe"
+    echo "[OK] Windows ZIP package: $ROOT_DIR/$WIN_ZIP"
+    echo "[OK] Combined hashes in dist/SHA256SUMS.txt:"
     cat dist/SHA256SUMS.txt
     ls -lh dist/nexus-sonda.exe "$WIN_ZIP"
 else
-    echo "[ERROR] No se genero dist/nexus-sonda.exe"
+    echo "[ERROR] dist/nexus-sonda.exe was not produced"
     exit 1
 fi

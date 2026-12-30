@@ -56,7 +56,7 @@ def fetch_latest_asset(repo: str, suffixes: list[str], dest_dir: str, keyword: s
             fout.write(chunk)
             done += len(chunk)
             pend += len(chunk)
-            if pend >= 64 * 1024 * 1024:   # acota las paginas sucias durante la descarga
+            if pend >= 64 * 1024 * 1024:   # bounds the dirty pages during the download
                 fout.flush()
                 os.fsync(fout.fileno())
                 try:
@@ -110,7 +110,7 @@ def fetch_latest_asset(repo: str, suffixes: list[str], dest_dir: str, keyword: s
                 out_extracted = (dest / os.path.basename(t[0])).resolve()
                 with zf.open(t[0], "r") as zsrc, open(out_extracted, "wb") as zdst:
                     shutil.copyfileobj(zsrc, zdst, length=4 * 1024 * 1024)
-        # El zip ya esta cerrado aqui: en Windows no se puede borrar un fichero abierto.
+        # The zip is already closed here: on Windows an open file cannot be deleted.
         if t:
             try:
                 out_file.unlink(missing_ok=True)

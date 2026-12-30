@@ -52,6 +52,7 @@ hiddenimports = [
     "ssr.platform_posix",
     "iris",
     "lorri",
+    "worker_safety",
     "goldendisk",
     "dtr",
     "dryrun",

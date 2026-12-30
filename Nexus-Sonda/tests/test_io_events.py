@@ -1,4 +1,4 @@
-"""IO_EVENT: los reintentos y las paradas largas quedan visibles en stderr (simulador Win32)."""
+"""IO_EVENT: retries and long stalls are visible on stderr (Win32 simulator)."""
 import io, sys, unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -25,7 +25,7 @@ class TestIoEvents(Win32SimBase):
     def test_slow_operation_is_reported_as_stall(self):
         dev = self.open(FakeK32())
         dev.seek(4096)
-        ticks = iter([0.0, 5.0] + [5.0] * 10000)         # la primera operacion "tarda" 5 s
+        ticks = iter([0.0, 5.0] + [5.0] * 10000)         # the first operation "takes" 5 s
         buf = io.StringIO()
         with mock.patch.object(rawdev, "_now", lambda: next(ticks)), redirect_stderr(buf):
             dev.write_aligned(self.payload(64 * 1024))
@@ -59,9 +59,9 @@ class TestSlowChunk(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             img = os.path.join(d, "i.img"); open(img, "wb").write(os.urandom(2 * 1024 * 1024))
             dev = os.path.join(d, "d.img"); open(dev, "wb").truncate(4 * 1024 * 1024)
-            ticks = iter([0.0, 3.0, 3.0, 3.0] + [3.0] * 1000)   # t_a, t_b, t_c, t_d: la lectura de la imagen "tarda" 3 s
+            ticks = iter([0.0, 3.0, 3.0, 3.0] + [3.0] * 1000)   # t_a, t_b, t_c, t_d: reading the image "takes" 3 s
             import types
-            fake_time = types.SimpleNamespace(perf_counter=lambda: next(ticks))   # solo dentro de dtr, no el reloj global
+            fake_time = types.SimpleNamespace(perf_counter=lambda: next(ticks))   # only inside dtr, not the global clock
             buf = io.StringIO()
             with mock.patch.object(dtr, "time", fake_time), redirect_stderr(buf):
                 with PosixRawDevice(dev, write=True) as rd:

@@ -66,7 +66,7 @@ def _entry_set(name, is_dir, first, size, nofat, deleted=False):
 
 
 class Injector:
-    """Escribe carpetas y ficheros en un volumen exFAT ya formateado por mkfs.exfat."""
+    """Write folders and files into an exFAT volume already formatted by mkfs.exfat."""
 
     def __init__(self, path):
         self.f = open(path, "r+b")
@@ -207,7 +207,7 @@ def make_source(tmp_path, cluster, vol_mib, far=True, windows_dirs=False):
     inj.finish(node)
     chk = subprocess.run(["fsck.exfat", "-n", str(vol)], capture_output=True, text=True)
     assert chk.returncode == 0, "el inyector produjo un volumen que fsck rechaza:\n" + chk.stdout + chk.stderr
-    # disco falso: region APA de 8 MiB + volumen, con cabecera APA y p3 en el MBR
+    # fake disk: 8 MiB APA region + volume, with APA header and p3 in the MBR
     apa = 16384
     disk = tmp_path / "source.img"
     vol_sectors = vol.stat().st_size // S
@@ -237,7 +237,7 @@ def test_folders_only_shrinks_and_passes_fsck(tmp_path, cluster, vol_mib):
     assert rx.run([str(disk), "--image", str(img), "--blob", str(blob)]) == 0
     assert sha(disk) == before, "the source must never change"
     assert subprocess.run(["fsck.exfat", "-n", str(blob)], capture_output=True).returncode == 0
-    assert blob.stat().st_size < vol_mib * 1024 * 1024 // 8  # el fichero del final no arrastra el volumen
+    assert blob.stat().st_size < vol_mib * 1024 * 1024 // 8  # the trailing file does not drag the volume along
     assert img.stat().st_size == apa * S + blob.stat().st_size
     fd = os.open(blob, os.O_RDONLY)
     try:

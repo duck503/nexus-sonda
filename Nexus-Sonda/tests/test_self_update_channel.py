@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Canal de autoactualizacion: una version estable solo recibe ofertas de versiones estables; las preliminares ven tambien preliminares."""
+"""Self-update channel: a stable version only gets offers of stable versions; pre-releases also see pre-releases."""
 import sys
 from pathlib import Path
 

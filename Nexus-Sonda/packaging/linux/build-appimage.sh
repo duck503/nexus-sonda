@@ -84,6 +84,7 @@ stage_files() {
     [ -f "${ROOT_DIR}/share/icons/nexus-sonda-icon.png" ] && cp -f "${ROOT_DIR}/share/icons/nexus-sonda-icon.png" "$dest/nexus-sonda.png" || true
     if [ -f "${ROOT_DIR}/PORTADA.md" ]; then
         cp -f "${ROOT_DIR}/PORTADA.md" "$dest/README.md"
+        for l in es pt; do [ -f "${ROOT_DIR}/PORTADA.${l}.md" ] && cp -f "${ROOT_DIR}/PORTADA.${l}.md" "$dest/README.${l}.md"; done
     elif [ -f "${ROOT_DIR}/docs/README.md" ]; then
         cp -f "${ROOT_DIR}/docs/README.md" "$dest/README.md"
     fi

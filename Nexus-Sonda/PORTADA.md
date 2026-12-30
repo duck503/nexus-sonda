@@ -1,5 +1,7 @@
 <p align="center"><img src="share/icons/nexus-sonda-icon.png" alt="Nexus Sonda" width="180" /></p>
 
+<p align="center">🌐 <b>English</b> · <a href="README.es.md">Español</a> · <a href="README.pt.md">Português</a></p>
+
 # 🚀 Nexus Sonda
 
 **Cross-platform utility (GUI + CLI) to download, verify, flash, non-destructively update and maintain PSBBN drives — APA or APA+exFAT — on microSD, USB, SSD and HDD.**
@@ -114,7 +116,7 @@ Beyond the GUI, Nexus Sonda is an **open, safe, reusable backend** for flashing 
 
 ## 📜 Release Milestones
 
-- **v0.6.0 — *"LOI Protocol"* (planned):** Windows towards stable. Path: `0.6.0-alpha.1` → `beta` (VHD matrix + sacrificial-device run identical to Linux) → `rc` (≥ 3 USB/SD bridge models reported OK) → stable. Criteria in [docs/WINDOWS.md](docs/WINDOWS.md#5-promotion-criteria-experimental--beta--stable).
+- **v0.6.0 — *"LOI Protocol"* (in development):** Windows towards stable. Internal alpha and beta builds are not published; the first public version of this line will be `0.6.0-rc.1`. Path: `alpha` → `beta` (VHD matrix + sacrificial-device run identical to Linux) → `rc` (≥ 3 USB/SD bridge models reported OK) → stable. Criteria in [docs/WINDOWS.md](docs/WINDOWS.md#5-promotion-criteria-experimental--beta--stable).
 
 - **v0.5.0 — *"Iris Tribute"*:** Linux stable. Unified **Iris** inspector, single-pass bounded I/O engine (`dtr.py`), guided Local Image flow, built-in sudo prompt, Iris diagnostics with Sector 0 backup, non-destructive `--update-sys`.
 

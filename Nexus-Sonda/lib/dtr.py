@@ -13,7 +13,7 @@ import time
 
 try:
     from ssr.rawdev import _io_event
-except Exception:          # dtr tambien se usa suelto
+except Exception:          # dtr is also used standalone
     def _io_event(msg):
         pass
 
@@ -21,7 +21,7 @@ __all__ = ["write_stream", "verify_written", "check_update_geometry", "inspect_s
 
 WRITE_CHUNK = 8 * 1024 * 1024   # 8 MiB window
 VERIFY_CHUNK = 4 * 1024 * 1024  # 4 MiB window
-SYNC_WINDOW = 64 * 1024 * 1024  # fsync cada 64 MiB al extraer/escribir temporales
+SYNC_WINDOW = 64 * 1024 * 1024  # fsync every 64 MiB when extracting/writing temporaries
 FAST_HEAD = 64 * 1024 * 1024    # First 64 MiB (MBR, APA, OSD, system)
 FAST_TAIL = 16 * 1024 * 1024    # Last 16 MiB (fake capacity detection)
 
@@ -220,7 +220,7 @@ class ImgStreamReader:
             self.seekable = True
 
     def _first_member(self):
-        """Primer fichero util del zip (ignora directorios, __MACOSX y ._*)."""
+        """First useful file of the zip (ignores directories, __MACOSX and ._*)."""
         files = [
             zi for zi in self._zf.infolist()
             if not zi.is_dir()
@@ -243,7 +243,7 @@ class ImgStreamReader:
         return b"".join(chunks)
 
     def readinto_exact(self, mv) -> int:
-        """Rellena el buffer mv (sin crear copias); devuelve los bytes leidos (< len(mv) solo al final)."""
+        """Fill the buffer mv (without making copies); returns the bytes read (< len(mv) only at the end)."""
         got, n = 0, len(mv)
         while got < n:
             r = self._f.readinto(mv[got:])
@@ -299,7 +299,7 @@ def extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str = "human
                 if not chunk: break
                 dst.write(chunk)
                 pending += len(chunk)
-                if pending >= SYNC_WINDOW:   # acota las paginas sucias (escritorio fluido con adaptadores lentos)
+                if pending >= SYNC_WINDOW:   # bounds the dirty pages (smooth desktop with slow adapters)
                     dst.flush()
                     os.fsync(dst.fileno())
                     _advise_dontneed(dst.fileno(), 0, 0)
@@ -340,7 +340,7 @@ def stream_write_and_hash(img_path: str, raw_dev, total_bytes: int, out_mode: st
     written = 0
     last_pct = -1
     raw_dev.seek(0)
-    buf = bytearray(WRITE_CHUNK)   # un unico buffer reutilizado (sin bytes nuevos por trozo)
+    buf = bytearray(WRITE_CHUNK)   # a single reused buffer (no new bytes per chunk)
     mvb = memoryview(buf)
     with ImgStreamReader(img_path) as fin:
         while written < total_bytes:
@@ -361,7 +361,7 @@ def stream_write_and_hash(img_path: str, raw_dev, total_bytes: int, out_mode: st
                 raw_dev.last_call_max = 0.0
             raw_dev.write_aligned(chunk)
             t_d = time.perf_counter()
-            if t_d - t_a >= 1.0:     # tramo de 8 MiB lento: indica en que parte se fue el tiempo
+            if t_d - t_a >= 1.0:     # slow 8 MiB stretch: shows where the time went
                 _io_event(f"slow_chunk:off_mib={written // (1024 * 1024)}:total={t_d - t_a:.1f}s:"
                           f"src_read={t_b - t_a:.1f}s:hash={t_c - t_b:.1f}s:write={t_d - t_c:.1f}s:"
                           f"slowest_call={getattr(raw_dev, 'last_call_max', 0.0):.2f}s")
@@ -396,7 +396,7 @@ def _first_diff(a: bytes, b: bytes) -> int:
     return n if len(a) != len(b) else -1
 
 def _locate_mismatch(img_path: str, raw_dev, total_bytes: int) -> int:
-    """Segunda pasada (solo si la verificacion ya fallo): primer offset distinto."""
+    """Second pass (only if verification already failed): first differing offset."""
     with ImgStreamReader(img_path) as fin:
         off = 0
         while off < total_bytes:

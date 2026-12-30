@@ -1,5 +1,5 @@
-"""--detect debe escribir en la salida estandar del propio proceso cuando el ejecutable esta congelado
-(en Windows, un hijo de un exe de ventana no hereda la salida redirigida y --detect salia vacio)."""
+"""--detect must write to the standard output of its own process when the executable is frozen
+(on Windows, a child of a windowed exe does not inherit the redirected output and --detect came out empty)."""
 import subprocess
 import sys
 import tempfile
