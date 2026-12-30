@@ -29,7 +29,6 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import lorri
-from ssr import open_raw_device
 
 SECTOR = 512
 SLOT = 0x40000          # 128 MiB in sectors
@@ -127,8 +126,8 @@ def main(argv=None) -> int:
     ap.add_argument("--reference", default="", help="plain .img image to compare the data of the small partitions with")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    ref = open_raw_device(a.reference, write=False) if a.reference else None
-    with open_raw_device(a.target, write=False) as dev:
+    ref = lorri.open_reader(a.reference) if a.reference else None
+    with lorri.open_reader(a.target) as dev:
         rep = evaluate(dev.read_at, dev.size_bytes // SECTOR, ref.read_at if ref else None)
     if ref:
         ref.close()

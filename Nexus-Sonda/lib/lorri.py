@@ -208,6 +208,35 @@ def guard_target(path: str, *, allow_file: bool = False, protected=None, safe_bu
 
 
 # ---------------------------------------------------------------- 2. look
+class _FileReader:
+    """Read-only view of an image FILE with the two members lorri needs from a raw device (read_at, size_bytes).
+    open_raw_device() on Windows only understands \\\\.\\PhysicalDriveN, so image files are read with this instead."""
+
+    def __init__(self, path: str):
+        self._f = open(path, "rb")
+        self.size_bytes = os.path.getsize(path)
+
+    def read_at(self, offset: int, size: int) -> bytes:
+        self._f.seek(offset)
+        return self._f.read(size)
+
+    def close(self) -> None:
+        self._f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def open_reader(path: str):
+    """Read-only access to a whole disk (raw device) or to an image file, on Linux and Windows."""
+    if os.path.isfile(path) and not _is_physical_win_path(path):
+        return _FileReader(path)
+    return open_raw_device(path, write=False)
+
+
 def check_exfat(read_at, start_sector: int) -> dict:
     """Validates the exFAT that starts at start_sector (signature, sector size and boot checksum)."""
     base = start_sector * SECTOR
@@ -314,7 +343,7 @@ def parts_last_start(dev, total) -> int:
     return parts[-1]["sector"] if parts else -1
 
 def _read_state(path: str):
-    with open_raw_device(path, write=False) as dev:
+    with open_reader(path) as dev:
         total = dev.size_bytes // SECTOR
         return diagnose(dev.read_at, total), total
 
@@ -358,7 +387,7 @@ def plan_or_repair(path: str, reference: str, *, confirm_name: str = "", backup_
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     safe = _safe_name(real)
     bfile = bdir / f"lorri-backup-{safe}-{stamp}.bin"
-    with open_raw_device(real, write=False) as dev:
+    with open_reader(real) as dev:
         head = dev.read_at(0, HEAD_BYTES)
         boot_before = dev.read_at(P3_START * SECTOR, EXFAT_BOOT_SECTORS * SECTOR)
     if any(head):
@@ -379,10 +408,10 @@ def plan_or_repair(path: str, reference: str, *, confirm_name: str = "", backup_
     rep["written"] = True
 
     after, _ = _read_state(real)
-    with open_raw_device(real, write=False) as dev:
+    with open_reader(real) as dev:
         boot_after = dev.read_at(P3_START * SECTOR, EXFAT_BOOT_SECTORS * SECTOR)
         got = dev.read_at(0, HEAD_BYTES)
-    with open_raw_device(real, write=False) as dev:
+    with open_reader(real) as dev:
         parts, problems = walk_chain(dev.read_at, total, first=0, expected_prev=parts_last_start(dev, total))
     if got[:SECTOR] != new0 or any(got[SECTOR:]) or boot_before != boot_after or after["state"] != "ok" or hard_problems(problems):
         rep["state"] = "verification_failed"

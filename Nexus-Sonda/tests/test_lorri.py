@@ -18,7 +18,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 import lorri  # noqa: E402
 from ssr.exfat import _exfat_vbr_checksum  # noqa: E402
 
-TOTAL = 16842752 + 400000            # ~8.6 GB, disperso
+TOTAL = 16842752 + 400000            # ~8.6 GB, sparse
+
+# These tests build multi-GB sparse images. NTFS does not make them sparse: each one is really filled with zeros (minutes and
+# GBs per test on a Windows runner). Windows is covered by the lab tests on virtual disks and by the simulated tests below.
+skip_win = unittest.skipIf(os.name == "nt", "multi-GB sparse images are not sparse on NTFS; covered by the lab tests on VHDs")
 
 
 def apa_header(sector, nxt, prv, ident, length, nsub=0):
@@ -122,7 +126,6 @@ class Base(unittest.TestCase):
 
 class TestGuard(Base):
     def test_os_disk_is_refused_before_reading_anything(self):
-        make_disk(self.disk)
         opened = []
         with mock.patch.object(lorri, "open_raw_device", side_effect=lambda *a, **k: opened.append(a)), \
              mock.patch.object(lorri.subprocess, "check_output", return_value="disk 0\n"), \
@@ -135,6 +138,7 @@ class TestGuard(Base):
         self.assertEqual(cm.exception.exit_code, lorri.EXIT_GUARD)
         self.assertEqual(opened, [], "no debe abrir el disco")
 
+    @unittest.skipIf(os.name == "nt", "Linux branch of the guard (lsblk); the Windows branch is tested below")
     def test_guard_refuses_protected_even_if_everything_else_is_fine(self):
         with mock.patch.object(lorri.subprocess, "check_output", return_value="disk 0\n"), \
              mock.patch.object(lorri.os.path, "exists", return_value=True), \
@@ -144,6 +148,7 @@ class TestGuard(Base):
                 lorri.guard_target("/dev/sdz", protected=lambda d: (True, "os_mountpoint:/"))
             self.assertEqual(lorri.guard_target("/dev/sdz", protected=lambda d: (False, "")), "/dev/sdz")
 
+    @unittest.skipIf(os.name == "nt", "Linux branch of the guard (lsblk); the Windows branch is tested below")
     def test_partition_and_read_only_are_refused(self):
         for out, frag in (("part 0\n", "not_a_whole_disk"), ("disk 1\n", "device_read_only")):
             with mock.patch.object(lorri.subprocess, "check_output", return_value=out), \
@@ -155,11 +160,12 @@ class TestGuard(Base):
                 self.assertIn(frag, cm.exception.code)
 
     def test_a_plain_file_is_not_a_disk_unless_allowed(self):
-        make_disk(self.disk)
+        Path(self.disk).write_bytes(bytes(4096))
         with self.assertRaises(lorri.LorriError):
             lorri.guard_target(self.disk)
 
 
+@skip_win
 class TestDiagnose(Base):
     def test_healthy_header_does_nothing(self):
         make_disk(self.disk, zero_head=False)
@@ -231,6 +237,7 @@ class TestDiagnose(Base):
             self.assertEqual(f.read(4096), before)
 
 
+@skip_win
 class TestRepair(Base):
     def test_wrong_confirmation_writes_nothing(self):
         make_disk(self.disk)
@@ -293,6 +300,7 @@ class TestRepair(Base):
         self.assertFalse(any(head4k(self.disk)))
 
 
+@skip_win
 class TestChain(Base):
     def test_valid_chain_is_walked_and_problems_are_named(self):
         make_disk(self.disk)
@@ -415,6 +423,7 @@ class TestStrictRules(unittest.TestCase):
             0x400000: h(0x400000, 0x200000, 0, 0x200000, main=0x200000, flags=1)}), [])
 
 
+@skip_win
 class TestCli(Base):
     def test_images_cannot_be_repaired_from_the_cli(self):
         make_disk(self.disk)
@@ -426,6 +435,68 @@ class TestCli(Base):
         make_disk(self.disk)
         self.assertEqual(lorri.main([self.disk, "--json"]), 0)
         self.assertFalse(any(head4k(self.disk)))
+
+
+class TestGuardWindowsBranch(Base):
+    """The Windows branch of the guard, simulated: it runs on every platform and needs no disk."""
+    PHYS = "\\\\.\\PhysicalDrive3"
+
+    def guard(self, path, **kw):
+        with mock.patch.object(lorri, "IS_WINDOWS", True):
+            return lorri.guard_target(path, **kw)
+
+    def test_a_physical_drive_on_a_safe_bus_that_is_not_the_system_is_accepted(self):
+        self.assertEqual(self.guard(self.PHYS, protected=lambda d: (False, ""), safe_bus=lambda d: (True, "VIRTUAL")), self.PHYS)
+
+    def test_the_system_drive_is_refused_with_the_guard_exit_code(self):
+        with self.assertRaises(lorri.LorriError) as cm:
+            self.guard(self.PHYS, protected=lambda d: (True, "os_system_drive:C:"), safe_bus=lambda d: (True, "USB"))
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("os_system_drive:C:", lorri.EXIT_GUARD))
+
+    def test_an_unsafe_bus_is_refused(self):
+        with self.assertRaises(lorri.LorriError) as cm:
+            self.guard(self.PHYS, protected=lambda d: (False, ""), safe_bus=lambda d: (False, "unsafe_bus_type:11"))
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("unsafe_bus_type:11", lorri.EXIT_GUARD))
+
+    def test_a_volume_or_a_partition_path_is_not_a_whole_disk(self):
+        for path in ("C:\\", "\\\\.\\C:", "\\\\.\\Harddisk3Partition2", "/dev/sdz"):
+            with self.subTest(path):
+                with self.assertRaises(lorri.LorriError) as cm:
+                    self.guard(path, protected=lambda d: (False, ""), safe_bus=lambda d: (True, "USB"))
+                self.assertIn("not_a_whole_disk", cm.exception.code)
+
+    def test_an_image_file_is_accepted_only_when_allowed(self):
+        Path(self.disk).write_bytes(bytes(4096))
+        self.assertEqual(self.guard(self.disk, allow_file=True), self.disk)
+        with self.assertRaises(lorri.LorriError):
+            self.guard(self.disk)
+
+
+class TestImageFilesDoNotNeedTheRawDeviceLayer(Base):
+    """On Windows open_raw_device() only understands \\\\.\\PhysicalDriveN: image files must be read another way.
+    Small images only, so these run everywhere (including Windows)."""
+
+    def forbid_raw_device(self):
+        return mock.patch.object(lorri, "open_raw_device", side_effect=AssertionError("an image file went through open_raw_device"))
+
+    def test_open_reader_reads_a_file_by_offset_and_reports_its_size(self):
+        Path(self.disk).write_bytes(bytes(range(256)) * 16)
+        with self.forbid_raw_device(), lorri.open_reader(self.disk) as dev:
+            self.assertEqual(dev.size_bytes, 4096)
+            self.assertEqual(dev.read_at(250, 12), bytes(list(range(250, 256)) + list(range(6))))
+            self.assertEqual(dev.read_at(4090, 100), bytes(range(250, 256)))      # short read at the end, no error
+
+    def test_lorri_looks_at_an_image_file(self):
+        Path(self.disk).write_bytes(bytes(2 * 1024 * 1024))
+        with self.forbid_raw_device():
+            rep = lorri.plan_or_repair(self.disk, "", allow_file=True)
+        self.assertEqual((rep["state"], rep["written"]), ("unrepairable", False))
+
+    def test_apacheck_looks_at_an_image_file_and_its_reference(self):
+        import apacheck
+        Path(self.disk).write_bytes(bytes(2 * 1024 * 1024))
+        with self.forbid_raw_device():
+            self.assertEqual(apacheck.main([self.disk, "--reference", self.disk, "--json"]), 0)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """apacheck: read-only evaluation of "could this chain be made acceptable for hdl_dump without losing data?".
 Uses the REAL chains measured on 29 Dec 2026 (tests/test_real_chains.py) plus invented cases for what the real ones do not show."""
+import os
 import struct
 import sys
 from pathlib import Path
@@ -157,6 +158,7 @@ def test_a_partition_called_empty_but_typed_as_used_is_not_trusted_as_free():
     assert rep["extents"][0]["partitions"][0]["risk"] == "has_data"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="11.5 GiB sparse image: not sparse on NTFS; Windows reads image files in test_lorri.py")
 def test_command_line_on_an_image_is_read_only(tmp_path, capsys):
     total, rows = CHAINS["renavi_011_ssd"]
     img = tmp_path / "chain.img"
