@@ -53,6 +53,8 @@ hiddenimports = [
     "iris",
     "lorri",
     "worker_safety",
+    "lorri_runner",
+    "lorri_panel",
     "goldendisk",
     "dtr",
     "dryrun",

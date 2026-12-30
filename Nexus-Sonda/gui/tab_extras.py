@@ -36,6 +36,7 @@ class ExtrasTab(tk.Frame):
         super().__init__(parent)
         self.app = app
         self._dbl_guard = OnceGuard()
+        self.lorri_panel = None
         self._build_extras_page()
 
     def __getattr__(self, k):
@@ -52,7 +53,7 @@ class ExtrasTab(tk.Frame):
         self.extra_cards = []
         self.extra_card_map = {}
         self.extra_btns = []
-        self.selected_extra = "notrash"
+        self.selected_extra = None
 
         card = tk.Frame(p, bd=0, relief="flat", padx=12, pady=10, cursor="hand2")
         card.pack(fill="x", pady=5)
@@ -92,12 +93,31 @@ class ExtrasTab(tk.Frame):
         self._bind_card_double((card2, row2, left2, t_lbl2, d_lbl2), self.run_psxcore_setup)
         self._bind_card_hover("psxcore", (card2, row2, left2, t_lbl2, d_lbl2))
 
+        card3 = tk.Frame(p, bd=0, relief="flat", padx=12, pady=10, cursor="hand2")
+        card3.pack(fill="x", pady=5)
+        row3 = tk.Frame(card3)
+        row3.pack(fill="x")
+        left3 = tk.Frame(row3)
+        left3.pack(side="left", fill="x", expand=True)
+        t_lbl3 = tk.Label(left3, text="🔭  " + self.tr("GUI_EXT_LORRI_T", "Examine / repair a lost header (lorri) [experimental]"), font=("Sans", 10, "bold"), anchor="w")
+        d_lbl3 = tk.Label(left3, text=self.tr("GUI_EXT_LORRI_D", "For a Nexus disk whose header was zeroed. First it only looks; it writes nothing unless you ask for it."), font=("Sans", 9), anchor="w", justify="left", wraplength=560)
+        t_lbl3.pack(fill="x")
+        d_lbl3.pack(fill="x")
+        self.extra_cards.append((card3, t_lbl3, d_lbl3))
+        self.extra_card_map["lorri"] = (card3, t_lbl3, d_lbl3)
+        for w in (card3, row3, left3, t_lbl3, d_lbl3):
+            w.bind("<Button-1>", lambda e: self.toggle_lorri())
+        self._bind_card_hover("lorri", (card3, row3, left3, t_lbl3, d_lbl3))
+
         self.ext_status_lbl = tk.Label(p, text=self.tr("GUI_READY", "Ready."), font=("Sans", 9), anchor="w")
         self.ext_status_lbl.pack(fill="x", pady=(14, 2))
 
 
     def _bind_card_double(self, widgets, action):
+        key = {self.run_notrash: "notrash", self.run_psxcore_setup: "psxcore"}.get(action)
         for w in widgets:
+            if key:
+                w.bind("<Button-1>", lambda e, k=key: self.select_extra(k), add="+")
             w.bind("<Double-Button-1>", lambda e, fn=action: self._on_extra_double(fn))
 
     def _bind_card_hover(self, key, widgets):
@@ -144,7 +164,7 @@ class ExtrasTab(tk.Frame):
         th = self.cfg.get("THEME", "dark")
         c = THEMES.get(th, THEMES["dark"])
         card, t_lbl, d_lbl = self.extra_card_map[key]
-        card.configure(bg=c["card"], highlightthickness=2, highlightbackground=c["btn"] if hover else c["border"])
+        card.configure(bg=c["card"], highlightthickness=2, highlightbackground=c["btn"] if (hover or key == self.selected_extra) else c["border"])
         for sub in card.winfo_children():
             sub.configure(bg=c["card"])
             for s2 in sub.winfo_children():
@@ -152,6 +172,31 @@ class ExtrasTab(tk.Frame):
                     s2.configure(bg=c["card"])
         t_lbl.configure(bg=c["card"], fg=c["fg"])
         d_lbl.configure(bg=c["card"], fg=c["muted"])
+
+    def select_extra(self, key):
+        """Selects a card of the tab. Only the lorri card has a panel: selecting any other card hides it."""
+        if self.app.busy:
+            return
+        self.selected_extra = key
+        if key != "lorri" and self.lorri_panel is not None and self.lorri_panel.winfo_ismapped():
+            self.lorri_panel.pack_forget()
+        for k in self.extra_card_map:
+            self._paint_extra_card(k)
+
+    def toggle_lorri(self):
+        """Selecting the lorri card shows its panel under the cards (like the drive row of the Flash tab); selecting it again hides it."""
+        if self.app.busy:
+            return
+        if self.lorri_panel is None:
+            from lorri_panel import LorriPanel
+            self.lorri_panel = LorriPanel(self, self.app)
+        if self.lorri_panel.winfo_ismapped():
+            self.lorri_panel.pack_forget()
+            self.select_extra(None)
+        else:
+            self.lorri_panel.pack(fill="x", before=self.ext_status_lbl)
+            self.select_extra("lorri")
+            self.app.apply_theme(self.cfg.get("THEME", "dark"))      # colours the new widgets like the rest
 
     def run_notrash(self):
         target = self._find_nexus_mount(self.tr("GUI_TRASH_T", "Fix Trash"))
@@ -162,7 +207,7 @@ class ExtrasTab(tk.Frame):
         def _bg():
             count = _clean_trash_tree(target)
             msg = self.tr("GUI_TRASH_DONE", "Cleaned {count} hidden/trash entries on {target}.").format(count=count, target=target)
-            self.after(0, lambda: (self.ext_status_lbl.config(text=msg), messagebox.showinfo(self.tr("GUI_TRASH_T", "Fix Trash"), msg)))
+            self.after(0, lambda: (self.ext_status_lbl.config(text=msg), messagebox.showinfo(self.tr("GUI_TRASH_T", "Fix Trash"), msg, parent=self.app)))
         threading.Thread(target=_bg, daemon=True).start()
 
     def _find_nexus_mount(self, title) -> Path | None:
@@ -179,7 +224,7 @@ class ExtrasTab(tk.Frame):
         key, dflt = (("GUI_EXT_REFUSE_SYSTEM", "That folder is on your computer's system drive. This tool only works on a Nexus drive, so nothing was changed.")
                      if why == "system" else
                      ("GUI_EXT_REFUSE_NOTNEXUS", "That is not a Nexus drive (a volume named NEXUS with the PSBBN folders). Nothing was changed.\n\nConnect the drive you flashed with Nexus Sonda and try again."))
-        messagebox.showerror(title, self.tr(key, dflt))
+        messagebox.showerror(title, self.tr(key, dflt), parent=self.app)
         return None
 
     def run_psxcore_setup(self):
@@ -194,7 +239,7 @@ class ExtrasTab(tk.Frame):
         if vol_file.is_file() and c0.is_file() and c1.is_file():
             msg_ok = self.tr("GUI_EXT_PSXCORE_EXISTS", "PSXCore volume and Memory Cards (card0.vmc, card1.vmc) already exist on {path}.").format(path=target)
             self.ext_status_lbl.config(text="✔ " + msg_ok)
-            messagebox.showinfo(self.tr("GUI_PSXCORE_T", "PSXCore Nexus"), msg_ok)
+            messagebox.showinfo(self.tr("GUI_PSXCORE_T", "PSXCore Nexus"), msg_ok, parent=self.app)
             return
         try:
             cards_dir.mkdir(parents=True, exist_ok=True)
@@ -222,6 +267,6 @@ class ExtrasTab(tk.Frame):
                 created.append(vol_file.name)
             msg_done = self.tr("GUI_EXT_PSXCORE_DONE", "Created on {path}: {items}").format(path=target, items=", ".join(created))
             self.ext_status_lbl.config(text="✔ " + msg_done)
-            messagebox.showinfo(self.tr("GUI_PSXCORE_T", "PSXCore Nexus"), msg_done)
+            messagebox.showinfo(self.tr("GUI_PSXCORE_T", "PSXCore Nexus"), msg_done, parent=self.app)
         except Exception as ex:
-            messagebox.showerror(self.tr("GUI_PSXCORE_T", "PSXCore Nexus"), str(ex))
+            messagebox.showerror(self.tr("GUI_PSXCORE_T", "PSXCore Nexus"), str(ex), parent=self.app)

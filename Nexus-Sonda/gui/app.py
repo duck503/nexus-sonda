@@ -74,7 +74,7 @@ class SondaApp(tk.Tk):
             if miss:
                 pk = ", ".join(miss)
                 self.log(self.tr("GUI_DEPS_LOG", "[DEPS] Missing packages: {pkgs}").format(pkgs=pk))
-                if messagebox.askyesno(self.tr("GUI_DEPS_T", "System dependencies"), self.tr("GUI_DEPS_Q", "Missing required packages: {pkgs}.\n\nTry to install them now with apt?").format(pkgs=pk)):
+                if messagebox.askyesno(self.tr("GUI_DEPS_T", "System dependencies"), self.tr("GUI_DEPS_Q", "Missing required packages: {pkgs}.\n\nTry to install them now with apt?").format(pkgs=pk), parent=self):
                     import shlex
                     subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-c", f"sudo apt-get update && sudo apt-get install -y {' '.join(miss)}; read -p {shlex.quote(self.tr('GUI_PRESS_ENTER', 'Press Enter to close...'))}"])
 
@@ -247,6 +247,8 @@ class SondaApp(tk.Tk):
                 t_lbl.configure(bg=c["card"], fg=c["fg"]); d_lbl.configure(bg=c["card"], fg=c["muted"])
             for k in getattr(self, "extra_card_map", {}):
                 self.pages["extras"]._paint_extra_card(k)
+            lp = getattr(self.pages.get("extras"), "lorri_panel", None)
+            if lp is not None: lp.restyle(c, dark=(th == "dark"))
             if "settings" in self.pages: self.pages["settings"].refresh_styles()
 
     def log(self, msg):
@@ -383,11 +385,11 @@ class SondaApp(tk.Tk):
                     lbl = "⬆  " + self.tr("GUI_UPD_AVAIL", "Update available: {tag}").format(tag=best)
                     self.after(0, lambda: (self.btn_self_upd.configure(text=lbl), self.btn_self_upd.pack(side="bottom", fill="x", padx=8, pady=(2, 4))))
                 elif manual:
-                    self.after(0, lambda: messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_NONE", "Nexus Sonda is up to date (v{ver}).").format(ver=self.ver)))
+                    self.after(0, lambda: messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_NONE", "Nexus Sonda is up to date (v{ver}).").format(ver=self.ver), parent=self))
             except Exception as e:
                 self.after(0, lambda err=e: self.log(f"[UPDATE] Check skipped: {err}"))
                 if manual:
-                    self.after(0, lambda: messagebox.showwarning("Nexus Sonda", self.tr("GUI_UPD_ERR", "Could not reach GitHub to check updates.")))
+                    self.after(0, lambda: messagebox.showwarning("Nexus Sonda", self.tr("GUI_UPD_ERR", "Could not reach GitHub to check updates."), parent=self))
         threading.Thread(target=worker, daemon=True).start()
 
     def _download_self_update(self):
@@ -406,7 +408,7 @@ class SondaApp(tk.Tk):
         dl_dir = Path.home() / "Downloads"
         dest_dir = dl_dir if dl_dir.is_dir() else (Path(appimg).resolve().parent if (appimg and Path(appimg).is_file()) else Path.home())
         out_path = dest_dir / asset_name
-        if not messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_DL_ASK", "Download {asset} to {dest}?").format(tag=tag, asset=asset_name, dest=dest_dir)):
+        if not messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_DL_ASK", "Download {asset} to {dest}?").format(tag=tag, asset=asset_name, dest=dest_dir), parent=self):
             return
         self.btn_self_upd.configure(state="disabled", text=self.tr("GUI_UPD_DLING", "⏳  Downloading..."))
         def dl_worker():
@@ -430,16 +432,16 @@ class SondaApp(tk.Tk):
                 got_sha = h.hexdigest().lower()
                 if got_sha != exp_sha:
                     out_path.unlink(missing_ok=True)
-                    self.after(0, lambda: (self.btn_self_upd.configure(state="normal", text=self.tr("GUI_UPD_SHA_ERR_BTN", "❌  SHA-256 ERROR")), messagebox.showerror("Nexus Sonda", self.tr("GUI_UPD_SHA_BAD", "SHA-256 mismatch!").format(exp=exp_sha, got=got_sha))))
+                    self.after(0, lambda: (self.btn_self_upd.configure(state="normal", text=self.tr("GUI_UPD_SHA_ERR_BTN", "❌  SHA-256 ERROR")), messagebox.showerror("Nexus Sonda", self.tr("GUI_UPD_SHA_BAD", "SHA-256 mismatch!").format(exp=exp_sha, got=got_sha), parent=self)))
                     return
                 def ask_perm():
                     self.btn_self_upd.configure(state="normal", text=self.tr("GUI_UPD_SHA_OK_BTN", "✔  SHA-256 OK"))
                     if os.name == "nt":
-                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_WIN_OK", "✅ SHA-256 verified:\n{sha}\n\nDownloaded to:\n{path}").format(sha=got_sha, path=out_path))
-                    elif messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_SHA_OK", "SHA-256 verified:\n{sha}\n\nGrant chmod +x?").format(sha=got_sha, path=out_path)):
+                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_WIN_OK", "✅ SHA-256 verified:\n{sha}\n\nDownloaded to:\n{path}").format(sha=got_sha, path=out_path), parent=self)
+                    elif messagebox.askyesno("Nexus Sonda", self.tr("GUI_UPD_SHA_OK", "SHA-256 verified:\n{sha}\n\nGrant chmod +x?").format(sha=got_sha, path=out_path), parent=self):
                         os.chmod(out_path, 0o755)
-                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_EXEC_OK", "Executable permissions granted:\n{path}").format(path=out_path))
+                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UPD_EXEC_OK", "Executable permissions granted:\n{path}").format(path=out_path), parent=self)
                 self.after(0, ask_perm)
             except Exception as e:
-                self.after(0, lambda err=e: (self.log(f"[UPDATE] Download failed: {err}"), self.btn_self_upd.configure(state="normal"), messagebox.showwarning("Nexus Sonda", self.tr("GUI_UPD_DL_ERR", "Opening releases page.")), webbrowser.open(html_url)))
+                self.after(0, lambda err=e: (self.log(f"[UPDATE] Download failed: {err}"), self.btn_self_upd.configure(state="normal"), messagebox.showwarning("Nexus Sonda", self.tr("GUI_UPD_DL_ERR", "Opening releases page."), parent=self), webbrowser.open(html_url)))
         threading.Thread(target=dl_worker, daemon=True).start()

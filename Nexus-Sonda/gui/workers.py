@@ -59,13 +59,13 @@ def find_terminal():
             return (path, flag)
     return None
 
-def open_terminal(cmd_list, env=None, dev_mode=False, log_fn=None):
+def open_terminal(cmd_list, env=None, dev_mode=False, log_fn=None, parent=None):
     found = find_terminal()
     if not found:
         msg = _t("GUI_NO_TERM_M", "No compatible terminal emulator was found (gnome-terminal, konsole, xfce4-terminal, xterm...).\n\nInstall one (e.g. sudo apt install xterm) and try again.")
         if dev_mode and log_fn:
             log_fn(f"[TERM-WARN] {msg.splitlines()[0]}")
-        messagebox.showerror(_t("GUI_NO_TERM_T", "Terminal not found"), msg)
+        messagebox.showerror(_t("GUI_NO_TERM_T", "Terminal not found"), msg, parent=parent)
         return None
     term_bin, flag = found
     full_cmd = [term_bin] + ([flag] if flag else []) + cmd_list
@@ -90,7 +90,7 @@ def scan_drives() -> list:
         items.append(f"{path}  ({size_str})  {(d.get('model') or 'Disk').strip()[:24]}  {tag}")
     return items
 
-def check_disk_fit(img: str, dev: str) -> bool:
+def check_disk_fit(img: str, dev: str, parent=None) -> bool:
     import zipfile
     p_img = Path(img)
     img_sz = p_img.stat().st_size
@@ -113,10 +113,10 @@ def check_disk_fit(img: str, dev: str) -> bool:
         with _open_raw(dev, write=False) as _rd:
             dev_sz = int(_rd.size_bytes or 0)
     if dev_sz <= 0:
-        messagebox.showerror(_t("GUI_NO_MEDIA_T", "No media detected"), _t("GUI_NO_MEDIA_M", "Drive {dev} has no disk or card inserted (0 bytes). Press Refresh.", dev=dev))
+        messagebox.showerror(_t("GUI_NO_MEDIA_T", "No media detected"), _t("GUI_NO_MEDIA_M", "Drive {dev} has no disk or card inserted (0 bytes). Press Refresh.", dev=dev), parent=parent)
         return False
     if img_sz > dev_sz:
-        messagebox.showerror(_t("GUI_TOO_SMALL_T", "Drive too small"), _t("GUI_TOO_SMALL_M", "The image ({img:.2f} GB) is larger than the target drive ({dev:.2f} GB).", img=img_sz / (1024**3), dev=dev_sz / (1024**3)))
+        messagebox.showerror(_t("GUI_TOO_SMALL_T", "Drive too small"), _t("GUI_TOO_SMALL_M", "The image ({img:.2f} GB) is larger than the target drive ({dev:.2f} GB).", img=img_sz / (1024**3), dev=dev_sz / (1024**3)), parent=parent)
         return False
     return True
 
@@ -295,7 +295,7 @@ def resolve_custom_iris_plan(parent, det: dict, tr_fn):
                 if not isinstance(raw_j, dict):
                     raise ValueError("Invalid JSON object")
         except Exception as ex:
-            messagebox.showerror(_t("GUI_TPL_BAD_T", "Invalid template"), _t("GUI_TPL_BAD_M", "Could not read the template (.json / .bin):\n{err}", err=ex))
+            messagebox.showerror(_t("GUI_TPL_BAD_T", "Invalid template"), _t("GUI_TPL_BAD_M", "Could not read the template (.json / .bin):\n{err}", err=ex), parent=parent)
             return {"action": "cancel"}
         return {"action": "tpl", "tpl_json": tpl, "label": Path(tpl).name}
 
@@ -497,11 +497,11 @@ def prep_dl_nexus_worker(tab, sel_drv: str, dev: str, mode_flag: str = "--flash-
                 rc_d, det_dev = iris_detect_target(tab.app, dev, tab.tr)
                 if rc_d < 0: return
                 if rc_d != 0 or det_dev.get("architecture") != "HYBRID_APA_EXFAT":
-                    messagebox.showerror(tab.tr("GUI_UPD_NOUPD_T", "Update without formatting"), tab.tr("GUI_UPD_DEV_BAD", "The target drive does not contain a compatible Hybrid APA + exFAT system (or it is Pure APA). Use a clean install."))
+                    messagebox.showerror(tab.tr("GUI_UPD_NOUPD_T", "Update without formatting"), tab.tr("GUI_UPD_DEV_BAD", "The target drive does not contain a compatible Hybrid APA + exFAT system (or it is Pure APA). Use a clean install."), parent=tab.app)
                     return
                 p_dev = det_dev.get("profile", "unknown")
                 if p_dev in ("nexus", "definitive") and p_dev != "nexus":
-                    messagebox.showerror(tab.tr("GUI_PROF_MISMATCH_T", "Incompatible profile"), tab.tr("GUI_PROF_MISMATCH_NEXUS", "The target drive is [{dev}], which is not compatible with PSBBN Nexus.").format(dev=p_dev))
+                    messagebox.showerror(tab.tr("GUI_PROF_MISMATCH_T", "Incompatible profile"), tab.tr("GUI_PROF_MISMATCH_NEXUS", "The target drive is [{dev}], which is not compatible with PSBBN Nexus.").format(dev=p_dev), parent=tab.app)
                     return
                 if not messagebox.askokcancel(tab.tr("GUI_UPD_EXP_T", "Nexus Sonda — Update [EXPERIMENTAL]"), tab.tr("GUI_UPD_EXP_DL", "⚠️ [EXPERIMENTAL] Update without formatting\n\n🔭 Iris detected drive: {dev} (Hybrid APA + exFAT)\n• Download: PSBBN Nexus ({kw})\n\nOnly the system will be updated; your games partition is not touched.\nClick OK if this is correct or Cancel to abort.").format(dev=p_dev, kw=kw), icon="warning", parent=tab.app):
                     return
@@ -545,7 +545,7 @@ def run_dl_nexus_worker(tab, dev: str, tag: str = "", mode_flag: str = "--flash-
                 m_dl += f"\n\n[{dl_err}]"
         if dl_err:
             tab.after(0, lambda d=dl_err: tab.log(f"[FETCH-ERR] {d}"))
-        tab.after(0, lambda m=m_dl: (tab._set_busy(False), tab.select_card(tab.selected_card), tab.status_lbl.config(text=m), messagebox.showerror("Nexus Sonda — Error", m))); return
+        tab.after(0, lambda m=m_dl: (tab._set_busy(False), tab.select_card(tab.selected_card), tab.status_lbl.config(text=m), messagebox.showerror("Nexus Sonda — Error", m, parent=tab.app))); return
     idx_data[c_key] = {"repo": repo, "edition": kw, "tag": tag, "file": Path(img).name}
     try: idx_f.write_text(json.dumps(idx_data, indent=2) + "\n", encoding="utf-8")
     except Exception: pass

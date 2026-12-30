@@ -64,6 +64,7 @@ HUMAN_ERRORS = {
     "dd_update_or_verify_failed": "System region write or SHA-256 verification failed.",
     "sfdisk_p3_failed": "Failed to restore Partition 3 entry in MBR.",
     "dd_write_failed": "Raw disk write failed or was interrupted.",
+    "verify_read_failed": "The drive could not be read back while verifying it ({v}). It may have been disconnected, or its adapter stopped answering. Do not trust it: write it again, or try another USB port, cable or adapter.",
     "device_busy": "Target drive is in use by another process or mounted ({v}). Close it and retry.",
     "insufficient_temp_space": "Not enough free space to extract the compressed image ({v}).",
     "final_audit_failed": "Final read-back audit failed ({v}). Do not trust this drive: flash again or try another adapter/card.",
@@ -617,11 +618,14 @@ def main() -> None:
         # Full clean flash
         sys_end = img_bytes // 512      # end of the system region (sectors); an integrated image carries its own partition 3 inside
         folders_source = "profile"
+        phase = "write"      # lets the generic handler below tell a failed read-back from a failed write
         try:
             with open_raw_device(dev, write=True) as wdev:
                 _purge_residual_apa_signatures(wdev)
                 img_sha = _stream_write_and_hash(img, wdev, img_bytes, out_mode)
+                phase = "verify"
                 disk_sha = _verify_disk(img, wdev, img_bytes, verify_mode, img_sha, out_mode)
+                phase = "format"
                 img_lbl, img_dirs = "", []
                 if not arch_type.startswith("PURE_APA_NATIVE"):
                     # Integrated image: if its MBR puts partition 3 INSIDE the image and that exFAT has folders, the
@@ -697,6 +701,8 @@ def main() -> None:
                 emit_err(6, f"device_busy:{dev}", out_mode)
             # The generic message hides the cause; keep it in the log (e.g. [WinError 1167] = device lost).
             sys.stderr.write(f"[WRITE-ERR] {type(ex).__name__}: {ex}\n"); sys.stderr.flush()
+            if phase == "verify" and isinstance(ex, OSError):
+                emit_err(4, f"verify_read_failed:{ex}", out_mode)      # the drive stopped answering while it was read back
             emit_err(4, f"dd_write_failed:{ex}", out_mode)
         _verify_reopen(img, dev, min(img_bytes, sys_end * 512), out_mode)
         _refresh_linux_kernel_table(dev)

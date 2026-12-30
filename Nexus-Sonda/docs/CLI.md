@@ -43,7 +43,7 @@ Aliases kept for compatibility: `--flash`, `--flash-nexus`, `--flash-custom` →
 | `--dev <device>` | all writes | **Whole disk** (`/dev/sdX`, `/dev/nvme0n1`, `\\.\PhysicalDriveN`). Partitions are rejected |
 | `--profile <p>` | flash, update, fix | `auto` (default) · `nexus` · `definitive` · `custom` |
 | `--tpl <file>` | `--profile custom` | exFAT directory template (`.json` or `.bin`); takes precedence over the folders of an integrated image |
-| `--verify <mode>` | flash, update | `strict` (default, full SHA-256 read-back) · `fast` (head + tail windows) |
+| `--verify <mode>` | flash, update | `strict` (default, full SHA-256 read-back) · `fast` (head + tail windows; a pure APA `.zip` is streamed, so its tail window is not compared: use `strict` when that matters) |
 | `--dry-run` | all | Validate everything, write nothing, and say what would be written (in `--json`: `destroys_existing_data`, `will_write_bytes`, `partition3_untouched`, `image_bytes`; in the terminal: a short explanation) |
 | `--confirm` | all writes | Required in non-interactive mode; without it the tool exits `2` |
 | `--json` / `--plain` / `--human` | all | Output format (`--plain` also accepts `-q`, `--quiet`) |
@@ -173,7 +173,7 @@ Stable `KEY=value` lines, one per field (`STATUS=ok`, `ACTION=…`, `PROFILE=…
 | **1** | Target not found (`iris.py` only) | `not_found` |
 | **2** | CLI misuse | `unknown_arg`, `missing_action`, `invalid_verify_mode`, `confirmation_required_use_--confirm` |
 | **3** | Validation / geometry | `image_not_found`, `unknown_or_non_apa_image`, `profile_mismatch`, `target_too_small`, `target_too_small_for_part3`, `unsupported_sector_size`, `update_requires_hybrid_apa_exfat`, `part3_missing`, `part3_not_exfat`, `geom_mismatch`, `image_shorter_than_system_region` |
-| **4** | I/O or verification | `dd_write_failed`, `verification_failed`, `final_audit_failed:<problems>`, `dd_update_or_verify_failed:<type>:<detail>`; detail may carry `head_off_…`, `tail_off_…`, `off_<byte>_of_<total>`, `image_truncated:wrote_X_of_Y`, `win32_device_lost`, `win32_write_failed:…:err=<code>` |
+| **4** | I/O or verification | `dd_write_failed`, `verify_read_failed:<detail>` (the read-back itself failed), `verification_failed`, `final_audit_failed:<problems>`, `dd_update_or_verify_failed:<type>:<detail>`; detail may carry `head_off_…`, `tail_off_…`, `off_<byte>_of_<total>`, `image_truncated:wrote_X_of_Y`, `win32_device_lost`, `win32_write_failed:…:err=<code>` |
 | **5** | Partition / format | `sfdisk_expand_failed`, `sfdisk_p3_failed`, `mkfs_exfat_failed` |
 | **6** | Safety block | `device_read_only`, `umount_busy`, `device_busy`, `root_required`, OS drive, unsafe bus, busy volume |
 

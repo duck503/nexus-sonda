@@ -163,7 +163,7 @@ class FlashTab(tk.Frame):
                 else:
                     subprocess.Popen(["xdg-open", str(cdir)])
             except Exception as ex:
-                messagebox.showerror("Nexus Sonda", str(ex))
+                messagebox.showerror("Nexus Sonda", str(ex), parent=self.app)
 
     def on_clear_cache(self):
             if getattr(self, "busy", False):
@@ -317,22 +317,22 @@ class FlashTab(tk.Frame):
     def _iris_detect_target(self, target):
         return iris_detect_target(self.app, target, self.tr)
     def _confirm_and_start_update(self, sel_drv, dev, img):
-            if not _check_fit(img, dev):
+            if not _check_fit(img, dev, parent=self.app):
                 return
             rc_i, det_img = self._iris_detect_target(img)
             if rc_i != 0 or det_img.get("architecture") != "HYBRID_APA_EXFAT":
-                messagebox.showerror(self.tr("GUI_UPD_NOUPD_T", "Update without formatting"), self.tr("GUI_UPD_IMG_BAD", "The selected image is not a valid Hybrid APA + exFAT system to update."))
+                messagebox.showerror(self.tr("GUI_UPD_NOUPD_T", "Update without formatting"), self.tr("GUI_UPD_IMG_BAD", "The selected image is not a valid Hybrid APA + exFAT system to update."), parent=self.app)
                 return
             rc_d, det_dev = self._iris_detect_target(dev)
             if rc_d < 0:
                 return
             if rc_d != 0 or det_dev.get("architecture") != "HYBRID_APA_EXFAT":
-                messagebox.showerror(self.tr("GUI_UPD_NOUPD_T", "Update without formatting"), self.tr("GUI_UPD_DEV_BAD", "The target drive does not contain a compatible Hybrid APA + exFAT system (or it is Pure APA). Use a clean install."))
+                messagebox.showerror(self.tr("GUI_UPD_NOUPD_T", "Update without formatting"), self.tr("GUI_UPD_DEV_BAD", "The target drive does not contain a compatible Hybrid APA + exFAT system (or it is Pure APA). Use a clean install."), parent=self.app)
                 return
             p_img = det_img.get("profile", "unknown")
             p_dev = det_dev.get("profile", "unknown")
             if p_img in ("nexus", "definitive") and p_dev in ("nexus", "definitive") and p_img != p_dev:
-                messagebox.showerror(self.tr("GUI_PROF_MISMATCH_T", "Incompatible profile"), self.tr("GUI_PROF_MISMATCH_UPD", "Cannot update: the drive is [{dev}] and the image is [{img}].").format(dev=p_dev, img=p_img))
+                messagebox.showerror(self.tr("GUI_PROF_MISMATCH_T", "Incompatible profile"), self.tr("GUI_PROF_MISMATCH_UPD", "Cannot update: the drive is [{dev}] and the image is [{img}].").format(dev=p_dev, img=p_img), parent=self.app)
                 return
             ok_iris = messagebox.askokcancel(
                 self.tr("GUI_UPD_EXP_T", "Nexus Sonda — Update [EXPERIMENTAL]"),
@@ -346,7 +346,7 @@ class FlashTab(tk.Frame):
     def on_update_nondestructive(self):
             sel = self.drive_var.get()
             if not sel or TAG_PROTECTED in sel:
-                messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
+                messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first."), parent=self.app); return
             dev = sel.split()[0].strip()
             if self.selected_card == "universal":
                 ans = messagebox.askyesnocancel(
@@ -381,13 +381,13 @@ class FlashTab(tk.Frame):
                     cmd_d = [__import__("sys").executable, "--launch-definitive"]
                 else:
                     cmd_d = [__import__("sys").executable, str(SONDA_PY), "--launch-definitive"]
-                open_terminal(cmd_d, env=env_d, log_fn=self.log); return
+                open_terminal(cmd_d, env=env_d, log_fn=self.log, parent=self.app); return
             sel_drv = self.drive_var.get()
             if not sel_drv or TAG_PROTECTED in sel_drv:
-                messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
+                messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first."), parent=self.app); return
             dev = sel_drv.split()[0].strip()
             if self.selected_card != "universal":
-                messagebox.showinfo("Nexus Sonda", self.tr("GUI_RENAVI_SOON", "PSBBN ReNavi: Coming Soon.")); return
+                messagebox.showinfo("Nexus Sonda", self.tr("GUI_RENAVI_SOON", "PSBBN ReNavi: Coming Soon."), parent=self.app); return
             self._set_busy(True); self.status_lbl.config(text=self.tr("GUI_CHECKING_CACHE", "Checking cache and version..."))
             threading.Thread(target=self._prep_dl_nexus, args=(sel_drv, dev, "--flash-nexus"), daemon=True).start()
     def _prep_dl_nexus(self, sel_drv, dev, mode_flag="--flash-nexus"):
@@ -492,7 +492,7 @@ class FlashTab(tk.Frame):
             self._set_busy(False)
             if "err" in box:
                 self.status_lbl.config(text="")
-                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), self.tr("GUI_EXTRACT_FAIL", "Could not decompress the image to inspect it:\n{err}").replace("\\n", "\n").format(err=box["err"]))
+                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), self.tr("GUI_EXTRACT_FAIL", "Could not decompress the image to inspect it:\n{err}").replace("\\n", "\n").format(err=box["err"]), parent=self.app)
                 return None
             path, tmp = box["res"]
             self._insp_tmp = tmp
@@ -500,7 +500,7 @@ class FlashTab(tk.Frame):
             if rc != 0 or det2.get("architecture") != "HYBRID_APA_EXFAT":
                 self._cleanup_insp()
                 self.status_lbl.config(text="")
-                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), self.tr("GUI_IMG_INVALID_M", "The selected file is not a valid PSBBN image."))
+                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), self.tr("GUI_IMG_INVALID_M", "The selected file is not a valid PSBBN image."), parent=self.app)
                 return None
             self.log(f"[IRIS] {path} (decompressed) -> profile={det2.get('profile')} part3_has_folders={det2.get('part3_has_folders')}")
             self.status_lbl.config(text="")
@@ -509,10 +509,10 @@ class FlashTab(tk.Frame):
             self._cleanup_insp()
             sel_drv = self.drive_var.get()
             if not sel_drv or TAG_PROTECTED in sel_drv:
-                messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first.")); return
+                messagebox.showwarning("🔒  " + self.tr("GUI_DRV_SEL_T", "Protected or Missing Target Drive"), self.tr("GUI_DRV_SEL_M", "🔒 The selected drive is protected or unavailable. Please select a valid unprotected target drive first."), parent=self.app); return
             dev = sel_drv.split()[0].strip()
             img = pick_file(self.tr("GUI_PICK_IMG", "Select PSBBN image"))
-            if not img or not _check_fit(img, dev): return
+            if not img or not _check_fit(img, dev, parent=self.app): return
             iris_bin = ROOT_DIR / "lib" / "iris.py"
             res_det = subprocess.run(([__import__("sys").executable, "--internal-run", "iris", "--detect", "--json", img] if getattr(__import__("sys"), "frozen", False) else [__import__("sys").executable, str(iris_bin), "--detect", "--json", img]), capture_output=True, text=True)
             try:
@@ -520,13 +520,13 @@ class FlashTab(tk.Frame):
             except Exception:
                 det = {}
             if res_det.returncode != 0:
-                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), det.get("message") or (res_det.stderr or res_det.stdout or self.tr("GUI_IMG_INVALID_M", "The selected file is not a valid image or archive.")).strip())
+                messagebox.showerror(self.tr("GUI_IMG_INVALID_T", "Invalid image"), det.get("message") or (res_det.stderr or res_det.stdout or self.tr("GUI_IMG_INVALID_M", "The selected file is not a valid image or archive.")).strip(), parent=self.app)
                 return
             prof = det.get("profile", "unknown")
             arch = det.get("architecture", "UNKNOWN_OR_NON_APA")
             self.log(f"[IRIS] {img} -> profile={prof} arch={arch}")
             if arch == "UNKNOWN_OR_NON_APA":
-                messagebox.showerror(self.tr("GUI_IMG_INCOMPAT_T", "Incompatible image"), self.tr("GUI_IMG_INCOMPAT_M", "The selected image does not contain a valid PlayStation 2 APA header.")); return
+                messagebox.showerror(self.tr("GUI_IMG_INCOMPAT_T", "Incompatible image"), self.tr("GUI_IMG_INCOMPAT_M", "The selected image does not contain a valid PlayStation 2 APA header."), parent=self.app); return
             if self.selected_card in ("custom", None):
                 if det.get("compressed") and arch != "PURE_APA_NATIVE":
                     got = self._inspect_hybrid_archive(img)
@@ -629,7 +629,7 @@ class FlashTab(tk.Frame):
                             ok_h = (ih == dh)
                             self.hash_lbl.config(text=f"SHA-256 IMG: {ih[:16]}... | DISK: {dh[:16]}...  ->  {'OK ✔' if ok_h else 'ERROR ✖'}", fg="#10b981" if ok_h else "#ef4444")
                             if not ok_h:
-                                messagebox.showerror(self.tr("GUI_ERR_T", "Nexus Sonda — Error"), self.tr("GUI_VERIFY_MISMATCH", "The SHA-256 of the written disk does not match the image.")); return
+                                messagebox.showerror(self.tr("GUI_ERR_T", "Nexus Sonda — Error"), self.tr("GUI_VERIFY_MISMATCH", "The SHA-256 of the written disk does not match the image."), parent=self.app); return
                 except Exception:
                     pass
                 dev_f = (self.drive_var.get() or "").split()[0].strip()
@@ -641,12 +641,12 @@ class FlashTab(tk.Frame):
                     except Exception:
                         pass
                 if mnt_parts:
-                    if messagebox.askyesno("Nexus Sonda", self.tr("GUI_DONE_UNMOUNT_Q", "Drive flashed and verified successfully.\n\nThe system automatically mounted the data partition. Unmount it now so you can safely remove the drive?")):
+                    if messagebox.askyesno("Nexus Sonda", self.tr("GUI_DONE_UNMOUNT_Q", "Drive flashed and verified successfully.\n\nThe system automatically mounted the data partition. Unmount it now so you can safely remove the drive?"), parent=self.app):
                         for mp in mnt_parts:
                             subprocess.run(["udisksctl", "unmount", "-b", mp], capture_output=True)
-                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UNMOUNTED", "Drive unmounted. You can now remove it safely."))
+                        messagebox.showinfo("Nexus Sonda", self.tr("GUI_UNMOUNTED", "Drive unmounted. You can now remove it safely."), parent=self.app)
                 else:
-                    messagebox.showinfo("Nexus Sonda", self.tr("GUI_FLASH_DONE_MSG", "Drive flashed, expanded and verified successfully.\n\nYou can now safely eject the drive.").replace("\\n", "\n"))
+                    messagebox.showinfo("Nexus Sonda", self.tr("GUI_FLASH_DONE_MSG", "Drive flashed, expanded and verified successfully.\n\nYou can now safely eject the drive.").replace("\\n", "\n"), parent=self.app)
                 pending_dl = getattr(self, "_pending_nexus_dl", None)
                 self._pending_nexus_dl = None
                 if pending_dl:
@@ -655,7 +655,7 @@ class FlashTab(tk.Frame):
             elif rc in (2, 126, 130):
                 msg_c = self.tr("GUI_ERR_CANCELLED", "Operation cancelled by user (code {rc}).").format(rc=rc)
                 self.status_lbl.config(text=msg_c); self.hash_lbl.config(text="")
-                messagebox.showinfo("Nexus Sonda", msg_c)
+                messagebox.showinfo("Nexus Sonda", msg_c, parent=self.app)
             else:
                 code_map = {
                     4: self.tr("GUI_ERR_IO_WRITE", "Disk write or verification error (code {rc}). Check your USB/SATA cable and try again.").format(rc=rc),
@@ -673,7 +673,7 @@ class FlashTab(tk.Frame):
                         import re as _re
                         _mm = _re.search(r"need_(\d+)", raw_m)
                         _need = (int(_mm.group(1)) / (1024 ** 3)) if _mm else 0.0
-                        msg_u = self.tr("GUI_ERR_TOO_SMALL_P3", "The drive is too small: the image fits, but there is no room left for the exFAT partition. You need a drive of at least {need:.2f} GiB. Nothing was written to the drive.").format(need=_need)
+                        msg_u = self.tr("GUI_ERR_TOO_SMALL_P3", "Drive too small: it needs at least {need:.2f} GiB to hold the image and the exFAT partition. Nothing was written.").format(need=_need)
                     elif "target_too_small" in raw_m:
                         msg_u = self.tr("GUI_ERR_TOO_SMALL", "The selected drive is smaller than the PSBBN image. Use a larger drive.")
                     elif "geom_mismatch" in raw_m or "part3_missing" in raw_m:
@@ -690,4 +690,4 @@ class FlashTab(tk.Frame):
                         msg_u = self.tr("GUI_ERR_CODE", "{msg} (code {rc})").format(msg=raw_m, rc=rc)
                 except Exception:
                     pass
-                self.status_lbl.config(text=msg_u); self.hash_lbl.config(text="SHA-256: ERROR ✖", fg="#ef4444"); messagebox.showerror(self.tr("GUI_ERR_T", "Nexus Sonda — Error"), msg_u)
+                self.status_lbl.config(text=msg_u); self.hash_lbl.config(text="SHA-256: ERROR ✖", fg="#ef4444"); messagebox.showerror(self.tr("GUI_ERR_T", "Nexus Sonda — Error"), msg_u, parent=self.app)

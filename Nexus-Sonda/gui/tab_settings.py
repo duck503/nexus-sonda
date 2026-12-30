@@ -55,7 +55,7 @@ class SettingsTab(tk.Frame):
     def set_lang(self, code):
         self.app.cfg["LANG"] = code; save_cfg(self.app.cfg)
         self.refresh_styles()
-        messagebox.showinfo("Nexus Sonda", self.app.tr("GUI_LANG_SAVED"))
+        messagebox.showinfo("Nexus Sonda", self.app.tr("GUI_LANG_SAVED"), parent=self.app)
 
     def set_scale(self, sc):
         self.app.ui_scale = sc; self.app.cfg["UI_SCALE"] = sc; save_cfg(self.app.cfg)
@@ -72,7 +72,7 @@ class SettingsTab(tk.Frame):
                 self.app.tr(
                     "GUI_UPD_AUTO_MSG",
                     "ℹ️ You have enabled startup update checks.\n\nNexus Sonda will only check if a newer release is available on GitHub and will always ask your explicit permission before downloading or modifying any files."
-                ).replace("\\n", "\n")
+                ).replace("\\n", "\n"), parent=self.app
             )
 
     def refresh_styles(self):
