@@ -17,6 +17,7 @@ GUI_APP = ROOT_DIR / "gui" / "launcher.py"
 VERSION_FILE = ROOT_DIR / "VERSION"
 IRIS_BIN = LIB_DIR / "iris.py"
 GD_BIN = LIB_DIR / "goldendisk.py"
+LORRI_BIN = LIB_DIR / "lorri.py"
 
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
@@ -57,6 +58,7 @@ Options:
   --json                    Emit structured JSON output (schema_version: 2)
   --plain                   Emit plain key=value output
   --version                 Show version information
+  --lorri <target> [...]    Look at a hybrid Nexus disk; repairs a zeroed header only with --reference IMG and --confirm-name DEV (--backup-dir DIR sets where the saved copy goes)
   --diag DEVICE             Read-only diagnostic report (JSON, no serial numbers); --out FILE also saves it as UTF-8
   --bench-mib N             With --diag: size of the read benchmark in MiB (1-512)
   --help, -h                Show this help message
@@ -129,6 +131,18 @@ def interactive_menu() -> None:
             sys.exit("Aborted by user.")
         sys.exit(_run_child(_py_module_cmd(GD_BIN, [act, "--img", img, "--dev", dev, "--confirm", "--human"])))
 
+def _lorri_target(rest: list[str]) -> str:
+    """First positional argument of lorri (the disk or image); the values of its options are skipped."""
+    skip = False
+    for a in rest:
+        if skip:
+            skip = False
+        elif a in ("--reference", "--confirm-name", "--backup-dir"):
+            skip = True
+        elif not a.startswith("-"):
+            return a
+    return ""
+
 def _py_module_cmd(script_path: Path, extra_args: list[str]) -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, "--internal-run", script_path.stem, *extra_args]
@@ -177,6 +191,8 @@ def main() -> None:
             import goldendisk; goldendisk.run_cli()
         elif mod == "fetch_release":
             import fetch_release; fetch_release.main()
+        elif mod == "lorri":
+            import lorri; sys.exit(lorri.main())
         return
     if not args:
         if getattr(sys, "frozen", False) or sys.stdin is None or not sys.stdin.isatty():
@@ -293,6 +309,17 @@ def main() -> None:
             iris.main()
             return
         sys.exit(subprocess.run(_py_module_cmd(IRIS_BIN, iris_args)).returncode)
+
+    if "--lorri" in args:
+        rest = [a for a in args if a != "--lorri"]
+        tgt = _lorri_target(rest)
+        if tgt and not os.path.isfile(tgt):       # reading a whole disk needs privileges; an image file does not
+            _elevate_if_needed()
+        if getattr(sys, "frozen", False):
+            sys.argv = ["lorri.py", *rest]        # same process, like --detect: the redirected output is kept
+            import lorri
+            sys.exit(lorri.main())
+        sys.exit(_run_child(_py_module_cmd(LORRI_BIN, rest)))
 
     # Forward flash/update/checksum actions directly to goldendisk.py
     action_flags = (

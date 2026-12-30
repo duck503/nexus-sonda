@@ -356,7 +356,7 @@ class SondaApp(tk.Tk):
                 rels = []
                 for ep in ("releases", "tags"):
                     try:
-                        req = urllib.request.Request(f"https://{"api."}github.com/{"repos"}/{slug}/{ep}", headers={"User-Agent": "Nexus-Sonda", "Accept": "application/vnd.github+json"})
+                        req = urllib.request.Request(f"https://api.github.com/repos/{slug}/{ep}", headers={"User-Agent": "Nexus-Sonda", "Accept": "application/vnd.github+json"})
                         with urllib.request.urlopen(req, timeout=8, context=_ctx) as r_api:
                             data = json.loads(r_api.read().decode("utf-8", errors="ignore"))
                         if isinstance(data, list) and data:

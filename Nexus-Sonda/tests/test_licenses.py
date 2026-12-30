@@ -73,3 +73,29 @@ def test_vizor_retrogames_is_credited_for_the_cross_platform_inspiration():
     for f in FRONT_PAGES:
         t = (ROOT / f).read_text(encoding="utf-8")
         assert "ViZoR RetroGames" in t and "cross-platform" in t.split("ViZoR RetroGames", 1)[1][:400], f
+
+
+def test_reference_material_is_listed_as_consulted_and_not_distributed():
+    """The sources we read to understand the formats are named, with their licenses where it applies, and the notice says that nothing
+    from them is included."""
+    sec = NOTICES.split("## 4. Reference material", 1)[1].split("## 5.", 1)[0]
+    for needle in ("APA-Jail", "Checksumer", "exFAT", "exfatprogs", "GPL-2.0", "hdl_dump", "https://github.com/ps2homebrew/hdl-dump",
+                   "GPL-2.0-or-later", "Bobi B.", "AUTHORS", "No third-party code or binary", "no proprietary code"):
+        assert needle in sec, needle
+    for f in FRONT_PAGES:
+        t = (ROOT / f).read_text(encoding="utf-8")
+        assert "ps2homebrew/hdl-dump" in t and "Bobi B." in t and "THIRD_PARTY_NOTICES" in t.split("Reference material consulted", 1)[1][:400], f
+
+
+def test_the_code_with_rules_learned_from_other_tools_points_to_the_notices():
+    # apa_chain.py is a developer helper that may live outside the repository: only checked when it is here
+    for rel in ("lib/lorri.py", "lib/apacheck.py", "apa_chain.py"):
+        if not (ROOT / rel).exists():
+            assert rel == "apa_chain.py"
+            continue
+        assert "THIRD_PARTY_NOTICES" in (ROOT / rel).read_text(encoding="utf-8"), rel
+
+
+def test_no_reference_tool_source_or_binary_is_shipped_in_the_repository():
+    names = {p.name for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts}
+    assert not ({"hdl_dump", "hdl_dump.exe", "apa.c", "mkfs.exfat", "fsck.exfat"} & names)

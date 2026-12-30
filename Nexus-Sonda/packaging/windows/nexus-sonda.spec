@@ -51,6 +51,7 @@ hiddenimports = [
     "ssr.platform_win",
     "ssr.platform_posix",
     "iris",
+    "lorri",
     "goldendisk",
     "dtr",
     "dryrun",

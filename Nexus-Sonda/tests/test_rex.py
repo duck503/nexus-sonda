@@ -193,12 +193,16 @@ def tree(far=True):
     }
 
 
-def make_source(tmp_path, cluster, vol_mib, far=True):
+def make_source(tmp_path, cluster, vol_mib, far=True, windows_dirs=False):
     vol = tmp_path / "vol.img"
     with open(vol, "wb") as f:
         f.truncate(vol_mib * 1024 * 1024)
     subprocess.run(["mkfs.exfat", "-c", cluster, "-L", "NEXUS", str(vol)], check=True, capture_output=True)
     node = tree(far)
+    if windows_dirs:   # what Windows leaves on a volume it has mounted, plus a look-alike name that must be kept
+        node["dirs"]["System Volume Information"] = {"files": {"WPSettings.dat": 12}}
+        node["dirs"]["$RECYCLE.BIN"] = {"dirs": {"S-1-5-21-1": {}}}
+        node["dirs"]["ART"]["dirs"]["System Volume Information"] = {}
     inj = Injector(vol)
     inj.finish(node)
     chk = subprocess.run(["fsck.exfat", "-n", str(vol)], capture_output=True, text=True)

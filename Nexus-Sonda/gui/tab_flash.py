@@ -15,6 +15,12 @@ class FlashTab(tk.Frame):
         self._dbl_guard = OnceGuard()
         self._build_flash_page()
     def __getattr__(self, k): return getattr(self.app, k)
+    @property
+    def busy(self):
+        # Desde Python 3.13 todos los widgets de Tk tienen un metodo propio llamado "busy": __getattr__ solo se usa si el
+        # atributo NO existe, asi que sin esto "self.busy" seria ese metodo (siempre verdadero) y los cajones, el
+        # boton de refrescar y los demas controles se creerian ocupados para siempre.
+        return bool(self.app.busy)
     def _build_flash_page(self):
             p = self
             tk.Label(p, text=self.tr("GUI_SELECT_DISTRO","Select a PSBBN distribution:"), font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))

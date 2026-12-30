@@ -3,7 +3,7 @@
 Nexus Sonda started as a way to analyse and test Nexus' PSBBN port, and a probe needs a destination: it looks at the Moon.
 The project is a set of nested tributes, like a matryoshka doll: to the people behind PSBBN
 (Cosmic Scale, Nexus, Orbit, Berion, Pink1 and Bucanero), to space exploration
-(NASA's Pioneer and Voyager: the Golden Disk, REX, Iris) and to computing itself.
+(NASA's Pioneer and Voyager: the Golden Disk, REX, Iris, LORRI) and to computing itself.
 
 Each version name says where the project is, never more than it has earned:
 

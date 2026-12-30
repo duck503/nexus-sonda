@@ -25,6 +25,7 @@ nexus-sonda --detect <image|device> [--json|--plain]  Fast layout / profile dete
 nexus-sonda --flash-clean   --img F --dev D ...       Clean flash + expand Partition 3 + exFAT format
 nexus-sonda --update-sys    --img F --dev D ...       Non-destructive system update (keeps Partition 3 data)
 nexus-sonda --fix-checksum  --dev D ...               Repair the APA header checksum only
+nexus-sonda --lorri <image|device> [--reference F]    Look at a hybrid Nexus drive; repairs a zeroed header only with --confirm-name D (experimental)
 nexus-sonda --diag D [--bench-mib N] [--out F]        Read-only diagnostic report (JSON, no serial numbers) for hardware reports
 nexus-sonda --launch-definitive                       Clone/update and run PSBBN Definitive (Linux only)
 nexus-sonda --version | --help
@@ -112,6 +113,25 @@ sudo ./bin/nexus-sonda --flash-clean --profile custom --tpl share/profiles/nexus
 sudo ./bin/nexus-sonda --fix-checksum --dev /dev/sdX --confirm
 ```
 
+### Step 4 — A drive whose header was lost (`--lorri`, experimental)
+
+A drive that disappeared in the middle of an update (typically on Windows) can be left with the first 4096 bytes zeroed, so it shows as `UNKNOWN OR NON APA` although Partition 3 is intact. `--lorri` looks at a **hybrid Nexus** drive and repairs only that case. It never opens a system disk, a partition or a read-only disk, and without `--confirm-name` it writes nothing.
+
+```bash
+# 1. Look only (read-only; an image file works too)
+sudo ./bin/nexus-sonda --lorri /dev/sdX --json
+# 2. Check that the header can be rebuilt from the image you flashed (still writes nothing)
+sudo ./bin/nexus-sonda --lorri /dev/sdX --reference nexus.img
+# 3. Repair: type the exact device name again; a dated copy of the 4096 bytes is saved first
+sudo ./bin/nexus-sonda --lorri /dev/sdX --reference nexus.img --confirm-name /dev/sdX --backup-dir ~/lorri-backups
+```
+
+```powershell
+PS> .\nexus-sonda-cli.exe --lorri \\.\PhysicalDrive3 --reference .\nexus.img --confirm-name \\.\PhysicalDrive3 --backup-dir C:\lorri-backups
+```
+
+`state` is one of `ok` (healthy Nexus header, nothing to do), `not_for_lorri` (a header that is not zero, e.g. another edition or a wrong checksum alone, which is `--fix-checksum`), `unrepairable` (it cannot be repaired safely; `reason` says why), `needs_reference`, `needs_confirmation`, `repaired` or `verification_failed` (the original head is in the backup). Exit codes: `0` for every state above, `3` refused, `6` safety block (system disk, unsafe bus, image with `--confirm-name`). After `repaired`, run `--update-sys` again to complete the system region. Without `--backup-dir` the copy goes to `~/nexus-sonda-lorri`, which is root's home under `sudo`, so pass the option. Validated on virtual disks on Windows and on a real microSD on Linux; not yet on a physical drive on Windows.
+
 ---
 
 ## 3. Output formats
@@ -177,6 +197,8 @@ Always branch on the numeric `code` first and treat `error_code` as `<identifier
 | `iris.py` | Read-only inspector; checksum repair | `python3 lib/iris.py --detect --json sample.img` |
 | `goldendisk.py` | Flash / update / fix orchestration | `python3 lib/goldendisk.py --flash-clean --img … --dev … --confirm --json` |
 | `dtr.py` | Bounded 8 MiB streaming writer and verifier (legacy contract v1). Sub-commands: `write`, `verify`, `geom` | `python3 lib/dtr.py verify --img sample.img --dev /dev/sdX --bytes 67108864 --mode fast` |
+| `lorri.py` | Looks at a hybrid Nexus drive; repairs a zeroed header (same as `--lorri`) | `python3 lib/lorri.py /dev/sdX --json` |
+| `apacheck.py` | Read-only: could small APA partitions be fixed without losing data? (nothing is written) | `python3 lib/apacheck.py sample.img --json` |
 | `fetch_release.py` | Resolve official release assets (positional modes, no `--help`) | `python3 lib/fetch_release.py --list-assets <owner/repo> .img.xz,.zip` |
 | `notrash.sh` | Remove hidden `.Trash-*` folders (*Games Unavailable* fix) | `lib/notrash.sh` |
 

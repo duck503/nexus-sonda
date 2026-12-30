@@ -64,7 +64,23 @@ The AppImage container itself uses the AppImage type 2 runtime — see https://g
 available from their upstream projects and from the conda-forge packages for the exact versions pinned in the lock file. If you
 cannot find it, open an issue in this repository and we will point you to it.
 
-## 4. Artwork and trademarks
+## 4. Reference material consulted (not distributed)
+
+Nexus Sonda was written from scratch. To understand the formats it works with, we read the material below and measured real disks and
+images. **No third-party code or binary from these sources is included in Nexus Sonda, and no proprietary code was used.**
+
+- **APA-Jail** (Berion) and the **APA Partition Header Checksumer** (Pink1, Bucanero): articles and discussions read to understand the hybrid
+  layout and the APA header checksum (links in the cover page).
+- **Real images and disks of PSBBN Nexus, PSBBN Definitive and ReNavi**: headers and partition chains measured and compared.
+- **exFAT**: the public exFAT specification; and `fsck.exfat` / `mkfs.exfat` from **exfatprogs** (GPL-2.0, Namjae Jeon, Hyunchul Lee and
+  contributors), run as separate programs in tests and CI to check what we produce. exfatprogs is not included.
+- **hdl_dump** (https://github.com/ps2homebrew/hdl-dump; GPL-2.0-or-later; Bobi B. "W1zard 0f 0z" and contributors, see its `AUTHORS` file): its
+  checks on APA tables inspired the diagnostic rules in `lib/lorri.py` (`strict_rules`) and `lib/apacheck.py`. We read it and ran it unmodified to
+  compare verdicts; our code is an independent Python implementation, and we do not port its functionality (installing games).
+
+If you believe any part of Nexus Sonda is derived from one of these, open an issue and we will rewrite it or relicense it as needed.
+
+## 5. Artwork and trademarks
 
 - The icon is inspired by NASA's Pioneer and Voyager missions. This project is independent and has no affiliation with or endorsement from NASA.
 - *PlayStation*, *PlayStation 2* and *PlayStation Broadband Navigator* are trademarks of Sony Interactive Entertainment Inc. This project has no

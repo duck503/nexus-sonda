@@ -209,11 +209,20 @@ python3 -m pytest -q tests          # engine, i18n consistency, Win32 raw-I/O si
 * `tests/test_engine.py` — `dtr.py`, `iris.py`, `goldendisk.py` safety gates on dummy images.
 * `tests/test_rawdev_win32_sim.py` — `Win32RawDevice` against an in-memory fake `kernel32` (fragmentation, flush cadence, retry policy, `1167` abort, Sector 0 behaviour). Runs on Linux.
 * `tests/test_exfat_tree.py` — the exFAT folder reader (FAT chains, multi-cluster directories, large volumes), the Iris folder signal and the GUI decision for hybrid images.
-* `tests/test_rex.py` — REX (see section 8); needs `exfatprogs` (`mkfs.exfat`, `fsck.exfat`) and is skipped without them.
+* `tests/test_rex.py`, `tests/test_rex_windows.py` — REX (see section 8); need `exfatprogs` (`mkfs.exfat`, `fsck.exfat`) for the image tests and skip them without it. The second file simulates on Linux what changes on Windows (aligned raw reads, no `os.pread`, administrator, no unmount).
+* `tests/test_min_python_syntax.py`, `tests/test_tab_busy.py` — the sources must run on the minimum Python we declare (3.10 and later; the binaries ship 3.12) and on the newest one: no f-strings that only 3.12 accepts, and the tabs must not trust attributes that Tk itself defines (Python 3.13 added `busy` to every widget). Running the GUI from source needs Python 3.10+ with Tk (`python3-tk`).
+* `tests/test_lorri.py` — `lorri` (`lib/lorri.py`): system-disk guard, read-only by default, zero-header repair on sparse disk files.
 * `tests/test_no_inheritance.py` — guard: the flash never reads the old volume of the target drive for its label or folders.
 * `tests/test_i18n.py` — identical keys and placeholders in `en/es/pt`, every `tr()` key defined.
 * `testkit/linux/probar_linux.sh` — **Linux only, real media**: the same kind of guided test (menu: flash test, extra tests, pause study, GUI audit). It never offers a system disk and asks for the disk name before writing. Not part of the automatic suite.
 * `testkit/windows/probar_windows.ps1` — **Windows only, real media**: guided hardware test (offers only USB/SD disks, never the system disk, and requires typing `ERASE <n>`). Not part of the automatic suite; see [docs/TESTING.md](TESTING.md). For development without physical media use a **VHD** created with `diskpart` ([docs/WINDOWS.md](WINDOWS.md) §4).
+
+### Comparing with another PS2 tool (optional, Linux)
+
+`apa_chain.py` (a developer helper that may live outside the repository) lists the APA chain of a disk or image and names the strict rule it breaks
+(`strict_rules`). If you want to compare its verdict with `hdl_dump`, build that tool yourself (it is not part of Nexus Sonda; see
+`share/licenses/THIRD_PARTY_NOTICES.md`): `make RELEASE=yes` in its repository needs no PS2SDK, and `sudo ./hdl_dump toc /dev/sdX` is read-only (for an
+image, use `sudo losetup -f --show image.img` first). It answers *APA partition is broken* (exit code 107) when a checksum, a size, a start or a link is wrong.
 
 > Policy: development tests on Windows run on a `.vhd`, never on a physical card or disk. A passing simulation does **not** prove behaviour with a given USB bridge.
 
@@ -244,7 +253,7 @@ Before any release, test the whole GUI and the normal functions by hand, whateve
 
 ---
 
-## 8. Building an integrated image with REX (Linux)
+## 8. Building an integrated image with REX (Linux and Windows)
 
 An **integrated image** is an APA image whose own exFAT (Partition 3) sits inside the image and carries the folder layout you want on the
 target drive. When Iris finds **at least one folder** in that exFAT, Nexus Sonda needs no JSON/BIN template and asks the user nothing: it
@@ -257,12 +266,13 @@ the old volume of the target drive (neither folders nor label): flashing erases 
 (`template` / `image` / `profile`) and emits `STEP:IMAGE_LAYOUT:<n>` when the image supplied it.
 
 **REX** (`devkit/rex.py`, in the source repository; it is not part of the executables, the AppImages or the portable zip) builds such an image from a drive or image that already has APA + an expanded exFAT with folders. It keeps the APA
-region and the folders and trims the exFAT to the last cluster in use (a 50 GiB exFAT becomes about 2 MiB). Linux only; it needs Python 3.10+
-and, to double-check its output, `fsck.exfat` (`exfatprogs`).
+region and the folders and trims the exFAT to the last cluster in use (a 50 GiB exFAT becomes about 2 MiB). Linux and Windows; it needs Python 3.10+
+and, to double-check its output, `fsck.exfat` (`exfatprogs`; on Windows, where it does not exist, the internal check still runs and `fsck` is reported as `not_run`).
 
 ```bash
 python3 devkit/rex.py                              # interactive: choose a drive, confirm, done (needs a terminal)
 sudo python3 devkit/rex.py /dev/sdX --image my_image.img
+python devkit\rex.py \\.\PhysicalDriveN --image my_image.img     # Windows, administrator terminal
 python3 devkit/rex.py source.img --image my_image.img --blob layout.bin    # also a bare exFAT usable as --tpl
 ```
 
@@ -272,10 +282,18 @@ python3 devkit/rex.py source.img --image my_image.img --blob layout.bin    # als
   partitions is mounted, asks *"To continue, the selected drive must be unmounted. Unmount it now?"* before running a plain `umount` on those
   partitions (never forced, never other drives). Nothing is read until you confirm. When run with `sudo`, the output file is handed back to the
   user who ran `sudo`.
+* **Windows' own folders.** `System Volume Information` and `$RECYCLE.BIN` at the root of the exFAT (what Windows leaves on a volume it has mounted) are never copied to the image; a folder with the same name deeper in the tree is kept.
 * **Files.** By default only folders are kept; `--keep-files` keeps files too (capped by `--max-blob-mib`, default 512).
 * **Checks.** REX verifies its own output (folders, bitmap, boot checksum) and runs `fsck.exfat -n` on it, then recalculates the APA checksum
   of the image for the detected profile.
-* **Windows** is not supported yet.
+* **Windows.** Run it with Python from an **administrator** terminal: `python devkit\rex.py` (interactive) or
+  `python devkit\rex.py \\.\PhysicalDriveN --image my_image.img`. The drive is read through the same sector-aligned reader the flash uses, read-only;
+  nothing is unmounted (the interactive mode only reminds you not to write to the drive meanwhile), and the output may not be on any volume of the drive being read.
+  **What REX needs on Windows** (nothing to install with `pip`; it uses only the Python standard library):
+  Python 3.10 or newer from python.org (it includes `ctypes` and `lzma`), and this minimum of the repository, keeping the folder layout:
+  `devkit\rex.py`, `lib\iris.py` and the whole `lib\ssr\` folder. The rest of `lib\` (the flash engine, the GUI) is not needed. A test copies exactly that minimum
+  and checks that REX starts.
+  A regular image file works without administrator rights. The same source gives the same image on both systems (the tests compare their SHA-256).
 
 Test the result before distributing it: `python3 lib/iris.py --detect --json my_image.img` must show `HYBRID_APA_EXFAT` and
 `part3_has_folders: true`, and a flash on a sacrificial drive must end with the folders you expect.

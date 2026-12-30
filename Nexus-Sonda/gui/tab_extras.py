@@ -41,6 +41,11 @@ class ExtrasTab(tk.Frame):
     def __getattr__(self, k):
         return getattr(self.app, k)
 
+    @property
+    def busy(self):
+        # Ver FlashTab.busy: desde Python 3.13 "busy" ya existe en cada widget de Tk (es un metodo, siempre verdadero).
+        return bool(self.app.busy)
+
     def _build_extras_page(self):
         p = self
         tk.Label(p, text=self.tr("GUI_EXTRAS_HDR"), font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))

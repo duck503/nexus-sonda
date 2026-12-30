@@ -24,6 +24,7 @@ Usage (Linux only):
 On real drives: nice -n 19 ionice -c3 python3 devkit/rex.py ...
 """
 import argparse
+import ntpath
 import os
 import re
 import shutil
@@ -42,6 +43,74 @@ from ssr.mbr import read_mbr_partition3, restore_mbr_partition3  # noqa: E402
 SECTOR = 512
 EOC = 0xFFFFFFFF
 MIB = 1024 * 1024
+IS_WIN = os.name == "nt"
+# Folders Windows creates on its own at the root of an exFAT volume; they are never part of an image
+IGNORED_ROOT_DIRS = ("system volume information", "$recycle.bin")
+_PHYS = re.compile(r"^\\\\\.\\PhysicalDrive\d+$", re.IGNORECASE)   # \\.\PhysicalDriveN
+
+
+class _Src:
+    """Positional reader (pread) of the source on any system: a regular file, a Linux device, or a Windows physical
+    drive (read through the engine's raw reader: sector-aligned, read-only)."""
+
+    def __init__(self, path: str):
+        self.path, self.fd, self._dev, self._f = path, None, None, None
+        if IS_WIN and _PHYS.match(path):
+            from ssr import open_raw_device
+            self._dev = open_raw_device(path, write=False)
+            self.size = int(self._dev.size_bytes)
+        elif hasattr(os, "pread"):
+            self.fd = os.open(path, os.O_RDONLY)
+            self.size = os.lseek(self.fd, 0, os.SEEK_END)
+        else:
+            self._f = open(path, "rb")
+            self.size = self._f.seek(0, os.SEEK_END)
+
+    def pread(self, n: int, off: int) -> bytes:
+        if self._dev is not None:
+            if n <= 0 or off >= self.size:
+                return b""
+            n = min(n, self.size - off)
+            start = off // SECTOR * SECTOR
+            lead = off - start
+            length = min((lead + n + SECTOR - 1) // SECTOR * SECTOR, self.size - start)
+            return bytes(self._dev.read_at(start, length)[lead:lead + n])
+        if self.fd is not None:
+            return os.pread(self.fd, n, off)
+        self._f.seek(off)
+        return self._f.read(n)
+
+    def close(self) -> None:
+        if self._dev is not None:
+            self._dev.close()
+        elif self.fd is not None:
+            os.close(self.fd)
+        elif self._f is not None:
+            self._f.close()
+
+
+def _pread(src, n: int, off: int) -> bytes:
+    """src is a _Src or, for compatibility, a plain file descriptor."""
+    return src.pread(n, off) if hasattr(src, "pread") else os.pread(src, n, off)
+
+
+def _is_admin() -> bool:
+    if not IS_WIN:
+        return True
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _win_output_on_source_disk(out: str, src: str) -> bool:
+    """Windows: True if the output file would live on a volume of the physical drive being read."""
+    from ssr.platform_win import _get_drive_disk_numbers, parse_physical_drive_number
+    drive = ntpath.splitdrive(ntpath.abspath(out))[0]
+    if not drive or drive.startswith("\\\\"):
+        return False
+    return parse_physical_drive_number(src) in _get_drive_disk_numbers(drive[0])
 
 
 def _cdiv(a: int, b: int) -> int:
@@ -89,7 +158,7 @@ class Vol:
     def rd(self, off: int, n: int) -> bytes:
         out = bytearray()
         while len(out) < n:
-            chunk = os.pread(self.fd, n - len(out), self.base + off + len(out))
+            chunk = _pread(self.fd, n - len(out), self.base + off + len(out))
             if not chunk:
                 break
             out += chunk
@@ -182,6 +251,9 @@ def walk(vol: Vol):
                 continue
             full = f"{path}/{s['name']}" if path else s["name"]
             if s["dir"]:
+                if path == "" and s["name"].lower() in IGNORED_ROOT_DIRS:
+                    info.setdefault("ignored", []).append({"parent": "", "set": s})
+                    continue
                 if len(dirs) > 100_000:
                     raise RexError("too_many_folders")
                 cl = vol.chain(s["first"], s["size"], s["nofat"])
@@ -282,6 +354,7 @@ def build_blob(vol: Vol, dirs, files, info, pl, keep_files: bool, out_path: str)
     count, clus = pl["count"], vol.clus
     if not keep_files:
         _drop_file_sets(dirs, files)
+    _drop_file_sets(dirs, info.get("ignored", []))      # Windows' own folders (System Volume Information, $RECYCLE.BIN)
     bm_len, k, bm_new = pl["bm_len"], len(pl["bm_new"]), pl["bm_new"]
     # root 0x81 entry: new bitmap length
     root_buf = dirs[""]["buf"]
@@ -344,9 +417,9 @@ def build_blob(vol: Vol, dirs, files, info, pl, keep_files: bool, out_path: str)
 
 
 def verify_blob(blob_path: str, src_dirs: set[str], keep_files: bool, n_files: int, run_fsck: bool) -> dict:
-    fd = os.open(blob_path, os.O_RDONLY)
+    fd = _Src(blob_path)
     try:
-        total = os.fstat(fd).st_size
+        total = fd.size
         v = Vol(fd, 0, total)
         if not v.boot_ok:
             raise RexError("verification:invalid_boot_checksum")
@@ -372,7 +445,7 @@ def verify_blob(blob_path: str, src_dirs: set[str], keep_files: bool, n_files: i
             raise RexError(f"verification:bitmap_mismatch:{len(used)}_vs_{len(expect)}")
         res = {"fsck": "not_run", "label": info2["label"], "dirs": len(d2) - 1}
     finally:
-        os.close(fd)
+        fd.close()
     if run_fsck and shutil.which("fsck.exfat"):
         p = subprocess.run(["fsck.exfat", "-n", blob_path], capture_output=True, text=True)
         res["fsck"] = "clean" if p.returncode == 0 else f"fsck_rc_{p.returncode}"
@@ -381,11 +454,11 @@ def verify_blob(blob_path: str, src_dirs: set[str], keep_files: bool, n_files: i
     return res
 
 
-def _copy_range(src_fd: int, dst, start: int, length: int, label: str) -> None:
+def _copy_range(src, dst, start: int, length: int, label: str) -> None:
     """Bounded copy: fsync and fadvise every 64 MiB so the desktop is not saturated."""
     done, step, since = 0, 8 * MIB, 0
     while done < length:
-        chunk = os.pread(src_fd, min(step, length - done), start + done)
+        chunk = _pread(src, min(step, length - done), start + done)
         if not chunk:
             raise RexError(f"source_shorter_than_expected:{label}")
         dst.write(chunk)
@@ -395,7 +468,9 @@ def _copy_range(src_fd: int, dst, start: int, length: int, label: str) -> None:
             dst.flush()
             os.fsync(dst.fileno())
             if hasattr(os, "posix_fadvise"):
-                os.posix_fadvise(src_fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                sfd = src if isinstance(src, int) else getattr(src, "fd", None)
+                if sfd is not None:
+                    os.posix_fadvise(sfd, 0, 0, os.POSIX_FADV_DONTNEED)
                 os.posix_fadvise(dst.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
             since = 0
         if done % (512 * MIB) < step:
@@ -455,7 +530,7 @@ def _give_to_invoking_user(path: str) -> None:
     """With "sudo rex.py ..." the output used to be born as root. If the command comes from sudo, the file goes to the
     user who ran it (SUDO_UID/SUDO_GID). Only the output file is touched; without sudo, or on failure, nothing happens."""
     try:
-        if os.geteuid() != 0:
+        if not hasattr(os, "geteuid") or os.geteuid() != 0:
             return
         uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
         if uid.isdigit() and gid.isdigit() and int(uid) != 0:
@@ -469,7 +544,7 @@ def _yes(answer: str) -> bool:
 
 
 def wizard(input_fn=input, say=print, disks: list[dict] | None = None, mounts_fn=None,
-           runner=subprocess.run, inspect=None, cwd: str | None = None) -> list[str] | None:
+           runner=subprocess.run, inspect=None, cwd: str | None = None, windows: bool | None = None) -> list[str] | None:
     """Interactive mode: pick a drive, validate it, offer to unmount it, choose the output. Returns the argv for run()
     or None if the user cancelled or the drive is not suitable. Nothing is read from the drive until the user confirms."""
     if disks is None:
@@ -502,8 +577,11 @@ def wizard(input_fn=input, say=print, disks: list[dict] | None = None, mounts_fn
         if not _yes(input_fn("Continue anyway? [y/N]: ")):
             return None
 
+    windows = IS_WIN if windows is None else windows
     mounts_fn = mounts_fn or _read_mounts
-    parts = _mounted_partitions(dev, mounts_fn())
+    parts = [] if windows else _mounted_partitions(dev, mounts_fn())
+    if windows:
+        say("[NOTE] REX reads the raw drive and never writes to it; nothing is unmounted. Do not write to the drive while REX runs.")
     if parts:
         say("These partitions of the selected drive are mounted:")
         for d, mp in parts:
@@ -547,29 +625,39 @@ def run(argv=None) -> int:
             ap.error("SOURCE is required when not running in a terminal")
         if hasattr(os, "geteuid") and os.geteuid() != 0:
             os.execvp("sudo", ["sudo", sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+        if IS_WIN and not _is_admin():
+            raise RexError("administrator_required:open_the_terminal_as_administrator_to_list_drives")
         chosen = wizard()
         if not chosen:
             return 1
         a.source, a.image = chosen[0], chosen[2]
     if not a.image and not a.blob:
         ap.error("give --image and/or --blob")
-    st = os.stat(a.source)
-    is_blk = stat.S_ISBLK(st.st_mode)
+    is_phys = IS_WIN and bool(_PHYS.match(a.source))
+    if is_phys:
+        if not _is_admin():
+            raise RexError("administrator_required:open_the_terminal_as_administrator_to_read_a_physical_drive")
+        st, is_blk = None, False
+    else:
+        st = os.stat(a.source)
+        is_blk = stat.S_ISBLK(st.st_mode)
     for o in (a.image, a.blob):
         if o and os.path.realpath(o) == os.path.realpath(a.source):
             raise RexError("output_cannot_be_the_source")
         if o and (os.path.exists(o) or os.path.exists(o + ".part")):
             raise RexError(f"output_already_exists:{o}")
-        if o and os.path.realpath(o).startswith("/dev/"):
+        if o and (os.path.realpath(o).startswith("/dev/") or o.startswith("\\\\.\\")):
             raise RexError("output_must_be_a_regular_file")
+        if o and is_phys and _win_output_on_source_disk(o, a.source):
+            raise RexError("output_is_on_the_drive_being_read:choose_another_drive_or_folder")
         if o and is_blk and _same_disk(os.stat(os.path.dirname(os.path.abspath(o))).st_dev, st.st_rdev):
             raise RexError("output_is_on_the_drive_being_read:choose_another_drive_or_folder")
     if is_blk and not a.allow_mounted and _is_mounted(a.source):
         raise RexError("source_is_mounted:unmount_it_or_use_--allow-mounted")
-    fd = os.open(a.source, os.O_RDONLY)
+    fd = _Src(a.source)
     try:
-        total = os.lseek(fd, 0, os.SEEK_END)
-        sec0 = os.pread(fd, SECTOR, 0)
+        total = fd.size
+        sec0 = _pread(fd, SECTOR, 0)
         try:
             p3_start, p3_size, p3_type = read_mbr_partition3(sec0)
         except ValueError as ex:
@@ -589,6 +677,8 @@ def run(argv=None) -> int:
               f"({pl['count']} clusters)")
         lost = len(pl["src_used"] - pl["reach"])
         print(f"  clusters no longer in use: {lost} (file data and surplus bitmap)")
+        if info.get("ignored"):
+            print("  ignored Windows folders: " + ", ".join(i["set"]["name"] for i in info["ignored"]))
         tmp_blob = None
         blob_final = a.blob
         if not blob_final:
@@ -615,7 +705,8 @@ def run(argv=None) -> int:
                         out.flush()
                         os.fsync(out.fileno())
                     with open(img_part, "r+b") as out:
-                        s0 = bytearray(os.pread(out.fileno(), SECTOR, 0))
+                        out.seek(0)
+                        s0 = bytearray(out.read(SECTOR))
                         restore_mbr_partition3(s0, p3_start, pl["sectors"], p3_type)
                         out.seek(0)
                         out.write(s0)
@@ -640,7 +731,7 @@ def run(argv=None) -> int:
             if tmp_blob:
                 shutil.rmtree(tmp_blob, ignore_errors=True)
     finally:
-        os.close(fd)
+        fd.close()
     return 0
 
 

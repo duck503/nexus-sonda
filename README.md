@@ -151,6 +151,7 @@ Details per release: [CHANGELOG.md](Nexus-Sonda/CHANGELOG.md).
 - **Pink1 & [Bucanero](https://github.com/bucanero)** — Authors of the **[APA Partition Header Checksumer](https://github.com/pink1stools/APA-Partition-Header-Checksumer)** (and Linux port).
 - **[Luden02](https://github.com/Luden02)** — Creator of **[OrbitPS2 Manager](https://github.com/Luden02/OrbitPS2-Manager)** (native Linux AppImage).
 - **[El_Isra](https://github.com/israpps)** — Developer of **[PS2BBL](https://github.com/israpps/playstation2-basic-bootloader)** and essential PS2 homebrew tools.
+- **[hdl_dump](https://github.com/ps2homebrew/hdl-dump)** — by **Bobi B.** and contributors. Consulted as a reference on how PS2 APA tables are validated; nothing from it is included.
 - **FMCB / FHDB Team** — Creators and maintainers of **FreeMcBoot** and **FreeHDBoot**.
 - **[uyjulian](https://github.com/uyjulian), [amnemonic](https://github.com/amnemonic), [pcm720](https://github.com/pcm720) & [DanielFergisz](https://github.com/danielFergisz)** — Reverse engineering, SPI flashing tools (`fc1307-tools`) and custom firmware enabling **LBA48** (> 128 GiB) and SCE HDD support on **FC1307/FC1307A** IDE-to-microSD adapters.
 - **Upstream PS2 ecosystem** — **[pcm720](https://github.com/pcm720)** (`OSDMenu`), **Matteo Turri** (`open-bn`), **vitas155**, Ifcaro / jimmikaelkael / Polo (**[Open PS2 Loader](https://github.com/ps2homebrew/open-ps2-loader)**), **[Maximus32](https://github.com/ps2max32)** (**[Neutrino](https://github.com/ps2max32/neutrino)**), **OPL Manager** and the **[PS2DEV](https://github.com/ps2dev)** community.
@@ -173,6 +174,7 @@ Nexus Sonda is a hobbyist community project maintained in spare time — thank y
   Copyright (C) 2026 **Danny Nunez (`dnunezx`)**. Licensed under the **Academic Free License v3.0**
   (see `share/licenses/PSXCore-LICENSE.txt` and `share/licenses/AFL-3.0.txt`).
   Nexus Sonda works with the **PSBBN Nexus** project by the same author; it is not part of that project.
+- **Reference material consulted, not distributed:** the sources we read to understand the formats (APA-Jail, exFAT, hdl_dump and others) are listed in `share/licenses/THIRD_PARTY_NOTICES.md`. Nothing from them is included.
 - **Other third-party components** (Python, Tcl/Tk, certifi and others) keep their own licenses.
   See `share/licenses/THIRD_PARTY_NOTICES.md`.
 - **Trademarks & proprietary files:** *PlayStation*, *PlayStation 2* and *PlayStation Broadband Navigator*
