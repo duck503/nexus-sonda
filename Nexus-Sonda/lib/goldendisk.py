@@ -54,6 +54,7 @@ HUMAN_ERRORS = {
     "template_unreadable": "The exFAT template file is damaged or unreadable ({v}). Nothing was written to the drive.",
     "cannot_read_target_size": "Unable to determine capacity of target drive {v}.",
     "target_too_small": "Target drive is smaller than the source image ({v}).",
+    "target_too_small_for_part3": "Target drive is too small: the image fits, but there is not enough room left for the exFAT Partition 3 ({v} bytes). Use a larger drive. Nothing was written to the drive.",
     "unsupported_sector_size": "Unsupported logical sector size ({v} bytes; 512 bytes required).",
     "umount_busy": "Cannot unmount busy volume on target drive ({v}). Close open files and retry.",
     "update_requires_hybrid_apa_exfat": "Non-destructive update requires a Hybrid APA+exFAT layout (found: {v}).",
@@ -200,9 +201,9 @@ def _inspect_single_zip_member(src_path: str, out_mode: str):
         return _dtr_zip(src_path)
     except RuntimeError as e:
         emit_err(3, str(e), out_mode)
-def _extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str) -> str:
+def _extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str, extract_zip: bool = False) -> str:
     try:
-        return _dtr_extract(src_path, tmp_dir, out_mode)
+        return _dtr_extract(src_path, tmp_dir, out_mode, extract_zip)
     except RuntimeError as e:
         emit_err(3, str(e), out_mode)
 def _has_residual_apa_signatures(raw_dev) -> bool:
@@ -312,6 +313,38 @@ def _verify_reopen(img: str, dev: str, total_bytes: int, out_mode: str) -> None:
         except Exception as ex:
             last_err = f"{type(ex).__name__}"
     emit_err(4, f"verification_failed:reopen_read_error:{last_err}", out_mode)
+
+
+def _part3_shortfall(img: str, img_bytes: int, dev_bytes: int):
+    """Clean flash of a hybrid image: does Partition 3 fit on the target? Same function, same numbers as the real expansion,
+    but BEFORE writing anything. Returns None when it fits (or cannot be judged), else the minimum disk size in bytes."""
+    try:
+        with _ImgStreamReader(img) as fin:
+            sec0 = fin.read_exact(512)
+    except Exception:
+        return None          # only a pre-check: the expansion itself still refuses at write time
+    try:
+        expand_mbr_partition3(bytearray(sec0), dev_bytes // 512, 0x07, min_start_lba=(img_bytes // 512))
+        return None
+    except ValueError:
+        pass
+    try:
+        start, _ = expand_mbr_partition3(bytearray(sec0), 0xFFFFFFFF, 0x07, min_start_lba=(img_bytes // 512))
+    except ValueError:
+        return None
+    return (start + 40961) * 512      # the expansion needs usable_end > start + 40960 sectors (20 MiB for the exFAT)
+
+
+def _check_target_fits(img: str, img_bytes: int, dev_bytes: int, action: str, arch_type: str, out_mode: str) -> None:
+    """The two size checks that must pass before anything is written: the image fits, and (clean flash of a hybrid) so does Partition 3.
+    Called before extracting a hybrid .zip (its size and sector 0 are known without extracting) and again once the image is a plain file."""
+    if dev_bytes < img_bytes:
+        emit_err(3, f"target_too_small:img_{img_bytes}_dev_{dev_bytes}", out_mode)
+    if action == "flash-clean" and not arch_type.startswith("PURE_APA_NATIVE") \
+            and not img.lower().endswith((".xz", ".tar.gz", ".tgz", ".7z")):    # a dry-run does not extract those: not judged
+        need_p3 = _part3_shortfall(img, img_bytes, dev_bytes)
+        if need_p3:
+            emit_err(3, f"target_too_small_for_part3:need_{need_p3}_dev_{dev_bytes}", out_mode)
 
 
 def _tmp_base(img: str):
@@ -449,16 +482,32 @@ def main() -> None:
     if action == "flash-clean" and not arch_type.startswith("PURE_APA_NATIVE"):
         _check_inputs_readable(_effective_profile(profile, det_prof), tpl_file, out_mode)
     tmp_ext = tempfile.mkdtemp(prefix=".gd_ext_", dir=_tmp_base(img))
-    if img.lower().endswith((".xz", ".tar.gz", ".tgz", ".7z")) and not zipfile.is_zipfile(img):
+    # A hybrid .zip is extracted like .xz/.tar.gz/.7z (the same rule as the GUI); a pure APA .zip is still streamed.
+    zip_extract = zipfile.is_zipfile(img) and not arch_type.startswith("PURE_APA_NATIVE") and not dry_run
+    if zip_extract:
+        z_meta = _inspect_single_zip_member(img, out_mode)    # an invalid zip stops here, before any extraction
+        need_free = z_meta[1] + (64 << 20)
+        try:                                                  # refuse a drive that is too small BEFORE extracting gigabytes
+            with open_raw_device(dev, write=False) as early_dev:
+                if early_dev.size_bytes > 0:
+                    _check_target_fits(img, z_meta[1], early_dev.size_bytes, action, arch_type, out_mode)
+        except SystemExit:
+            shutil.rmtree(tmp_ext, ignore_errors=True)
+            raise
+    elif img.lower().endswith((".xz", ".tar.gz", ".tgz", ".7z")) and not zipfile.is_zipfile(img):
+        need_free = 2 * os.path.getsize(img)
+    else:
+        need_free = 0
+    if need_free:
         try:
-            if shutil.disk_usage(tmp_ext).free < 2 * os.path.getsize(img):
+            if shutil.disk_usage(tmp_ext).free < need_free:
                 shutil.rmtree(tmp_ext, ignore_errors=True)
                 emit_err(3, f"insufficient_temp_space:{os.path.dirname(os.path.abspath(img))}", out_mode)
         except OSError:
             pass
     try:
         if not dry_run:
-            img = _extract_compressed_image(img, tmp_ext, out_mode)
+            img = _extract_compressed_image(img, tmp_ext, out_mode, zip_extract)
             if not os.path.isfile(img):
                 emit_err(3, f"image_not_found:{img}", out_mode)
         zip_meta = _inspect_single_zip_member(img, out_mode)
@@ -467,8 +516,7 @@ def main() -> None:
             dev_bytes = probe_dev.size_bytes
             if dev_bytes <= 0:
                 emit_err(3, f"cannot_read_target_size:{dev}", out_mode)
-            if dev_bytes < img_bytes:
-                emit_err(3, f"target_too_small:img_{img_bytes}_dev_{dev_bytes}", out_mode)
+            _check_target_fits(img, img_bytes, dev_bytes, action, arch_type, out_mode)
             if action == "update-sys":
                 if arch_type != "HYBRID_APA_EXFAT":
                     emit_err(3, f"update_requires_hybrid_apa_exfat:{arch_type}", out_mode)

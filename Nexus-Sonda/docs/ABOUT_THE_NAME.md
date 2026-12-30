@@ -7,15 +7,14 @@ The project is a set of nested tributes, like a matryoshka doll: to the people b
 
 Each version name says where the project is, never more than it has earned:
 
-| Version | Codename | Meaning |
-|---------|----------|---------|
-| 0.1 | Hello World! | The first script, the `printf("hello world")` of the project. |
-| 0.2 | Thx CosmicScale | Thanks to those who made PSBBN possible. |
-| 0.3 | Nexus Inspiration | What Nexus' work inspired: the first graphical launcher and Orbit integration. |
-| 0.4 | Hello Moon | Greeting the Moon, still a simple and early stage. |
-| 0.5 | Iris Tribute | Tribute to Iris, the heart of the project, where the "science" is. |
-| 0.6 | LOI Protocol | Lunar Orbit Insertion: we enter orbit, we have not landed. |
+| Version | Codename          | Meaning                                                                        |
+| ------- | ----------------- | ------------------------------------------------------------------------------ |
+| 0.1     | Hello World!      | The first script, the `printf("hello world")` of the project.                  |
+| 0.2     | Thx CosmicScale   | Thanks to those who made PSBBN possible.                                       |
+| 0.3     | Nexus Inspiration | What Nexus' work inspired: the first graphical launcher and Orbit integration. |
+| 0.4     | Hello Moon        | Greeting the Moon, still a simple and early stage.                             |
+| 0.5     | Iris Tribute      | Tribute to Iris, the heart of the project, where the "science" is.             |
+| 0.6     | LOI Protocol      | Lunar Orbit Insertion: we enter orbit, we have not landed.                     |
 
 The motto is Newton's, on gravity and humility: *"If I have learned anything today,
-it is because I have stood on the shoulders of Giants."* The rubber duck on the maintainer's
-avatar is the one you tell your bugs to.
+it is because I have stood on the shoulders of Giants."* 

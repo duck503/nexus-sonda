@@ -49,6 +49,10 @@ Aliases kept for compatibility: `--flash`, `--flash-nexus`, `--flash-custom` →
 | `--json` / `--plain` / `--human` | all | Output format (`--plain` also accepts `-q`, `--quiet`) |
 | `--include-system` | `--list-disks` | Also list OS-protected drives (never writable) |
 
+Compressed images behave the same from the command line and from the GUI. A pure APA `.zip` is streamed (nothing is extracted); a pure APA `.xz`, `.tar.gz` or `.7z` is extracted like any of them. A **hybrid** image (APA + exFAT) in `.zip`, `.xz`, `.tar.gz` or `.7z` is first extracted to a temporary file next to the archive (or in `SONDA_TMPDIR`; it needs the free space of the extracted image, `exit 3 insufficient_temp_space` otherwise), flashed from there and removed afterwards. In `--dry-run` nothing is extracted. For a hybrid `.zip` the size checks below run **before** extracting; for `.xz`, `.tar.gz` and `.7z` they run after (the extracted size is not known before).
+
+Before a clean flash of a hybrid image, the engine also checks that Partition 3 fits: with the same function that will later expand it, it verifies that the drive holds the image **plus at least 20 MiB** for the exFAT volume. If not, it exits with code 3 and `error_code` `target_too_small_for_part3:need_<bytes>_dev_<bytes>` (the minimum size in bytes and the size of the drive); nothing has been written. The minimum depends on the image: it is the end of the image's system area plus 20 MiB, so a larger image needs a larger drive. In `--dry-run` this check also runs, except for `.xz`, `.tar.gz` and `.7z`, which a dry-run does not extract.
+
 Before a clean flash opens the drive, the engine reads the profile and the `--tpl` template. If either is missing (template) or damaged, it exits with code 3 and `error_code` `profile_unreadable:<name>`, `template_not_found:<file>` or `template_unreadable:<file>`; nothing has been written.
 
 ---
@@ -168,7 +172,7 @@ Stable `KEY=value` lines, one per field (`STATUS=ok`, `ACTION=…`, `PROFILE=…
 | **0** | Success (or dry-run passed) | — |
 | **1** | Target not found (`iris.py` only) | `not_found` |
 | **2** | CLI misuse | `unknown_arg`, `missing_action`, `invalid_verify_mode`, `confirmation_required_use_--confirm` |
-| **3** | Validation / geometry | `image_not_found`, `unknown_or_non_apa_image`, `profile_mismatch`, `target_too_small`, `unsupported_sector_size`, `update_requires_hybrid_apa_exfat`, `part3_missing`, `part3_not_exfat`, `geom_mismatch`, `image_shorter_than_system_region` |
+| **3** | Validation / geometry | `image_not_found`, `unknown_or_non_apa_image`, `profile_mismatch`, `target_too_small`, `target_too_small_for_part3`, `unsupported_sector_size`, `update_requires_hybrid_apa_exfat`, `part3_missing`, `part3_not_exfat`, `geom_mismatch`, `image_shorter_than_system_region` |
 | **4** | I/O or verification | `dd_write_failed`, `verification_failed`, `final_audit_failed:<problems>`, `dd_update_or_verify_failed:<type>:<detail>`; detail may carry `head_off_…`, `tail_off_…`, `off_<byte>_of_<total>`, `image_truncated:wrote_X_of_Y`, `win32_device_lost`, `win32_write_failed:…:err=<code>` |
 | **5** | Partition / format | `sfdisk_expand_failed`, `sfdisk_p3_failed`, `mkfs_exfat_failed` |
 | **6** | Safety block | `device_read_only`, `umount_busy`, `device_busy`, `root_required`, OS drive, unsafe bus, busy volume |

@@ -277,12 +277,17 @@ class ImgStreamReader:
     def __enter__(self): return self
     def __exit__(self, exc_type, exc, tb): self.close()
 
-def extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str = "human") -> str:
+def extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str = "human", extract_zip: bool = False) -> str:
+    """Extracts .xz / .tar.gz / .7z to tmp_dir. A .zip is returned untouched (it is streamed) unless extract_zip is true:
+    the engine asks for it with a hybrid image, so that every compressed hybrid is treated the same way."""
     low = src_path.lower()
-    if zipfile.is_zipfile(src_path):
-        inspect_single_zip_member(src_path)
-        return src_path
-    if not low.endswith((".zip", ".xz", ".tar.gz", ".tgz", ".7z")):
+    is_zip = zipfile.is_zipfile(src_path)
+    zip_meta = None
+    if is_zip:
+        zip_meta = inspect_single_zip_member(src_path)
+        if not extract_zip:
+            return src_path
+    elif not low.endswith((".zip", ".xz", ".tar.gz", ".tgz", ".7z")):
         return src_path
     sys.stderr.write("[0.5/4] Extracting compressed image...\n" if out_mode == "human" else "STEP:EXTRACT_IMG\n")
     sys.stderr.flush()
@@ -308,6 +313,12 @@ def extract_compressed_image(src_path: str, tmp_dir: str, out_mode: str = "human
             os.fsync(dst.fileno())
         return str(out_file)
     dst_dir = Path(tmp_dir)
+    if is_zip:
+        member = os.path.basename(zip_meta[0])      # basename only: a member name can never leave tmp_dir
+        if not member:
+            raise RuntimeError("iris_detect_failed")
+        with zipfile.ZipFile(src_path) as zf, zf.open(zip_meta[0], "r") as fin:
+            return stream_copy(fin, dst_dir / member)
     if low.endswith((".img.xz", ".xz")):
         out_f = dst_dir / Path(src_path).stem
         if not str(out_f).lower().endswith(".img"):

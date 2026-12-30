@@ -47,7 +47,7 @@ Third-party frontends (Python, Node/Electron, C#, C++, shell) should follow thre
 
 ```bash
 nexus-sonda --list-disks --json
-nexus-sonda --detect --json sample.zip
+nexus-sonda --detect sample.zip --json
 ```
 
 `--list-disks` hides OS drives; `--include-system` only *displays* them, they stay non-writable. On Windows every write action additionally probes the drive's bus and refuses unsafe ones (exit `6`; `unsafe_bus_type:<n>`, `unsafe_fixed_scsi_bus:1`, `bus_query_failed:<winerr>`).

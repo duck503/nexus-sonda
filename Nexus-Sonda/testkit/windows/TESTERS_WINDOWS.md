@@ -12,7 +12,6 @@ Windows 11 support is an **experimental preview**. Thank you for helping validat
 - Windows 10/11, an image to flash (`.img`, ideally the same one the maintainer used), and a test disk.
 - The **tester kit**: `Nexus-Sonda-windows-testkit.zip`, from the `testkit/windows/` folder of the repository, extracted to a folder. It contains `probar_windows.ps1`, `PROBAR_TESTER.bat`, this guide, `summarize.py` (optional; needs Python) and a `VERSION` file.
 - The **executables** `nexus-sonda.exe` (the program) and `nexus-sonda-cli.exe` (the same program for terminals), downloaded from the Releases page. They must be the **same version as the `VERSION` file of the kit**. Check them against `SHA256SUMS.txt` of that release and put them in the same folder as the script.
-- **Unblock the two executables** (right-click → Properties → tick *Unblock* → OK, or in PowerShell `Unblock-File .\nexus-sonda.exe, .\nexus-sonda-cli.exe`). Files downloaded from the internet are scanned more aggressively by Windows, and on some USB adapters that made the full verification fail with `err=433` although the disk was fine.
 - Put the image in the same folder and name it `test.img` (or the script will ask for its path).
 
 ## Steps

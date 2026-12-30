@@ -669,6 +669,11 @@ class FlashTab(tk.Frame):
                     raw_m = _j.get("error_code") or _j.get("message", "")
                     if "cannot_read_target_size" in raw_m:
                         msg_u = self.tr("GUI_ERR_NO_MEDIA", "No media detected in the selected drive (0 bytes). Check that the card or disk is properly connected and press Refresh.")
+                    elif "target_too_small_for_part3" in raw_m:
+                        import re as _re
+                        _mm = _re.search(r"need_(\d+)", raw_m)
+                        _need = (int(_mm.group(1)) / (1024 ** 3)) if _mm else 0.0
+                        msg_u = self.tr("GUI_ERR_TOO_SMALL_P3", "The drive is too small: the image fits, but there is no room left for the exFAT partition. You need a drive of at least {need:.2f} GiB. Nothing was written to the drive.").format(need=_need)
                     elif "target_too_small" in raw_m:
                         msg_u = self.tr("GUI_ERR_TOO_SMALL", "The selected drive is smaller than the PSBBN image. Use a larger drive.")
                     elif "geom_mismatch" in raw_m or "part3_missing" in raw_m:
