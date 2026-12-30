@@ -390,13 +390,13 @@ class _Runner:
         return type("R", (), {"returncode": self.rc, "stdout": "", "stderr": "target is busy"})()
 
 
-def _wizard(s, det=HYBRID, mounts=None, runner=None, disks=DISKS):
+def _wizard(s, det=HYBRID, mounts=None, runner=None, disks=DISKS, windows=False):   # these tests are about the Linux flow, on any host
     state = {"mounts": list(mounts or [])}
     r = runner or _Runner()
     def mounts_fn():
         return list(state["mounts"]) if r.rc == 0 and not r.calls else ([] if r.rc == 0 else list(state["mounts"]))
     return rx.wizard(input_fn=s.input, say=s.say, disks=disks, mounts_fn=mounts_fn, runner=r,
-                     inspect=lambda p: dict(det), cwd="/work"), r
+                     inspect=lambda p: dict(det), cwd="/work", windows=windows), r
 
 
 def test_wizard_happy_path_without_mounts():

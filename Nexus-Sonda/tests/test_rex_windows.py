@@ -70,7 +70,7 @@ def test_without_os_pread_a_regular_file_is_read_the_same(tmp_path, monkeypatch)
     f = tmp_path / "x.bin"
     data = os.urandom(5000)
     f.write_bytes(data)
-    monkeypatch.delattr(os, "pread")
+    monkeypatch.delattr(os, "pread", raising=False)      # already missing on Windows
     src = rx._Src(str(f))
     assert src.size == 5000 and src.fd is None
     assert src.pread(100, 4950) == data[4950:5000] and src.pread(10, 0) == data[:10]
@@ -84,7 +84,7 @@ def test_the_image_is_identical_with_and_without_os_pread(tmp_path, monkeypatch)
     a, b = tmp_path / "a.img", tmp_path / "b.img"
     ba, bb = tmp_path / "a.bin", tmp_path / "b.bin"
     assert rx.run([str(disk), "--image", str(a), "--blob", str(ba)]) == 0
-    monkeypatch.delattr(os, "pread")
+    monkeypatch.delattr(os, "pread", raising=False)      # already missing on Windows
     monkeypatch.delattr(os, "posix_fadvise", raising=False)
     assert rx.run([str(disk), "--image", str(b), "--blob", str(bb)]) == 0
     h = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()  # noqa: E731
@@ -142,7 +142,7 @@ def test_wizard_on_windows_never_unmounts(monkeypatch):
 
 
 def test_giving_the_output_to_the_user_is_a_no_op_without_geteuid(tmp_path, monkeypatch):
-    monkeypatch.delattr(os, "geteuid")
+    monkeypatch.delattr(os, "geteuid", raising=False)    # already missing on Windows
     f = tmp_path / "x"
     f.write_text("a")
     rx._give_to_invoking_user(str(f))        # must not raise (Windows has no geteuid)
