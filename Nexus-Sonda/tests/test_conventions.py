@@ -82,3 +82,17 @@ def test_clean_trash_tree_removes_only_junk_and_counts_it():
         assert clean(d) == 4
         left = sorted(p.relative_to(d).as_posix() for p in d.rglob("*"))
         assert left == ["CFG", "CFG/keep.cfg", "DVD", "DVD/game.iso"]
+
+
+def test_cli_self_elevation_keeps_sonda_variables_by_name():
+    """sudo-rs ignores `sudo -E`; the wrapper must name the SONDA_* variables it needs."""
+    src = (ROOT / "bin" / "nexus-sonda.py").read_text(encoding="utf-8")
+    assert '"-E"' not in src
+    for var in ("SONDA_TMPDIR", "SONDA_FLUSH_MIB", "SONDA_FINAL_CHECK", "SONDA_VERIFY_REOPEN"):
+        assert var in src.split("def _elevate_if_needed")[1].split("def interactive_menu")[0]
+
+
+def test_flash_failure_logs_the_real_exception():
+    """The generic exit-4 message must be preceded by a [WRITE-ERR] line with the underlying error."""
+    src = (ROOT / "lib" / "goldendisk.py").read_text(encoding="utf-8")
+    assert src.index("[WRITE-ERR]") < src.index('emit_err(4, f"dd_write_failed:{ex}"')

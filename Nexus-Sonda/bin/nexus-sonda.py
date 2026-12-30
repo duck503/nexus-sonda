@@ -78,7 +78,11 @@ def _elevate_if_needed() -> None:
             sys.exit(0 if rc > 32 else 1)
     else:
         if hasattr(os, "geteuid") and os.geteuid() != 0:
-            os.execvp("sudo", ["sudo", "-E", sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+            # Pass the tuning variables by name: sudo-rs does not support preserving the whole environment.
+            keep = ",".join(("PYTHONUNBUFFERED", "SONDA_TMPDIR", "SONDA_FLUSH_MIB", "SONDA_FINAL_CHECK",
+                             "SONDA_VERIFY_REOPEN", "SONDA_DEF_DIR"))
+            os.execvp("sudo", ["sudo", f"--preserve-env={keep}", sys.executable,
+                               str(Path(__file__).resolve()), *sys.argv[1:]])
 
 def interactive_menu() -> None:
     ver = get_version()

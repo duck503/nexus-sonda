@@ -647,6 +647,8 @@ def main() -> None:
         except Exception as ex:
             if getattr(ex, "errno", None) == errno.EBUSY:
                 emit_err(6, f"device_busy:{dev}", out_mode)
+            # The generic message hides the cause; keep it in the log (e.g. [WinError 1167] = device lost).
+            sys.stderr.write(f"[WRITE-ERR] {type(ex).__name__}: {ex}\n"); sys.stderr.flush()
             emit_err(4, f"dd_write_failed:{ex}", out_mode)
         _verify_reopen(img, dev, min(img_bytes, sys_end * 512), out_mode)
         _refresh_linux_kernel_table(dev)
