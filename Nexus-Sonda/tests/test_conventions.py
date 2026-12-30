@@ -80,5 +80,5 @@ def test_clean_trash_tree_removes_only_junk_and_counts_it():
         (d / "CFG").mkdir()
         (d / "CFG" / "keep.cfg").write_bytes(b"x")
         assert clean(d) == 4
-        left = sorted(str(p.relative_to(d)) for p in d.rglob("*"))
+        left = sorted(p.relative_to(d).as_posix() for p in d.rglob("*"))
         assert left == ["CFG", "CFG/keep.cfg", "DVD", "DVD/game.iso"]
