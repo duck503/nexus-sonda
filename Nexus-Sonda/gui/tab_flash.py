@@ -564,7 +564,7 @@ class FlashTab(tk.Frame):
             self._flash_mode = mode_flag
             if hasattr(self, "chk_fast_verify"):
                 self.after(0, lambda: self.chk_fast_verify.config(state="disabled"))
-            v_args = (["--verify", "fast"] if (mode_flag != "--update" and getattr(self, "fast_verify_var", None) and self.fast_verify_var.get()) else []) + (extra_args or [])
+            v_args = (["--verify", "fast"] if (getattr(self, "fast_verify_var", None) and self.fast_verify_var.get()) else []) + (extra_args or [])
             pw = ask_in_main(self, lambda: prompt_sudo_password(self.app, self.tr("GUI_SUDO_PROMPT", "Administrator privileges (sudo) are required to write to {dev}. Enter your user password:").format(dev=dev)))
             if pw is None:
                 self.after(0, lambda: cb(126, '{"status":"cancelled"}'))
@@ -577,7 +577,7 @@ class FlashTab(tk.Frame):
                     msg_x = self.tr("GUI_EXTRACT_DL", "📦 Decompressing image archive, please wait...")
                     self.after(0, lambda m=msg_x: self.status_lbl.config(text=m))
                 elif s == "VERIFYING_HASH":
-                    is_fast = (mode_flag != "--update") and bool(getattr(self, "fast_verify_var", None) and self.fast_verify_var.get())
+                    is_fast = bool(getattr(self, "fast_verify_var", None) and self.fast_verify_var.get())
                     msg_v = self.tr("GUI_VERIFYING_FAST", "⚡ Fast verification in progress (headers & ends, ~2s)...") if is_fast else self.tr("GUI_VERIFYING_DISK", "⏳ Verifying drive and calculating SHA-256 hash... Please be patient (this may take a few minutes).")
                     self.after(0, lambda m=msg_v: (self.status_lbl.config(text="100%"), self.hash_lbl.config(text=m, fg="#fbbf24")))
                 elif s == "STEP:EXPAND_FORMAT":

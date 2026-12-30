@@ -207,6 +207,45 @@ class TestWin32Sim(Win32SimBase):
         self.assertEqual(self.sleeps, [rawdev.RETRY_DELAYS[0]])
         dev.close()
 
+    # ---- 433 (NO_SUCH_DEVICE): retried on reads only ----------------------------------
+    def test_433_on_a_read_is_retried_and_the_data_is_right(self):
+        fake = FakeK32(read_errors={2: 433})
+        fake.disk[:] = self.payload(len(fake.disk))
+        dev = self.open(fake, write=False)
+        out = dev.read_at(0, 1024 * 1024)
+        self.assertEqual(out, bytes(fake.disk[:1024 * 1024]))
+        self.assertEqual(self.sleeps, [rawdev.RETRY_DELAYS[0]])
+        dev.close()
+
+    def test_433_on_every_attempt_of_a_read_still_aborts(self):
+        fake = FakeK32(read_errors={2: 433, 3: 433, 4: 433, 5: 433})
+        dev = self.open(fake, write=False)
+        with self.assertRaises(OSError) as cm:
+            dev.read_at(0, 1024 * 1024)
+        self.assertIn("err=433", str(cm.exception))
+        self.assertEqual(self.sleeps, list(rawdev.RETRY_DELAYS))
+        dev.close()
+
+    def test_433_on_a_read_of_a_disk_that_is_really_gone_aborts_as_device_lost(self):
+        fake = FakeK32(read_errors={1: 433})
+        dev = self.open(fake, write=False)
+        fake.alive = False
+        with self.assertRaises(OSError) as cm:
+            dev.read_at(0, 65536)
+        self.assertIn("win32_device_lost", str(cm.exception))
+        self.assertEqual(self.sleeps, [rawdev.RETRY_DELAYS[0]])
+        dev.close()
+
+    def test_433_on_a_write_is_never_retried(self):
+        dev = self.open(FakeK32(write_errors={3: 433}))
+        dev.seek(0)
+        with self.assertRaises(OSError) as cm:
+            dev.write_aligned(self.payload(512, seed=9) + self.payload(1024 * 1024))
+        self.assertIn("err=433", str(cm.exception))
+        self.assertEqual(self.sleeps, [])
+        dev.close()
+        self.assertEqual(bytes(self.fake.disk[:4096]), b"\x00" * 4096)   # sector 0 not sealed
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,9 @@ def _io_event(msg: str) -> None:
 RETRY_DELAYS = (0.35, 1.0, 2.5)         # reintentos ante errores transitorios (segundos)
 WIN_ERR_TRANSIENT = frozenset({21, 121, 1110, 1117})   # NOT_READY, SEM_TIMEOUT, MEDIA_CHANGED, IO_DEVICE
 WIN_ERR_GONE = frozenset({55, 1167})                   # DEV_NOT_EXIST, DEVICE_NOT_CONNECTED -> abortar ya
+# Only for READS (idempotent, like the EIO retry on Linux): 433 NO_SUCH_DEVICE was seen on a real NVMe-USB adapter while the drive
+# kept answering afterwards. If the disk really is gone, the aliveness check after the wait still aborts.
+WIN_ERR_TRANSIENT_READ = frozenset({433})
 
 
 class _BaseRawDevice:
@@ -366,7 +369,8 @@ class Win32RawDevice(_BaseRawDevice):
                 return got.value
             if err in WIN_ERR_GONE:
                 self._device_gone = True
-            if err in WIN_ERR_GONE or err not in WIN_ERR_TRANSIENT or attempt == len(RETRY_DELAYS):
+            transient = err in WIN_ERR_TRANSIENT or (not is_write and err in WIN_ERR_TRANSIENT_READ)
+            if err in WIN_ERR_GONE or not transient or attempt == len(RETRY_DELAYS):
                 raise OSError(f"win32_{tag}_failed:{got.value}/{n}:off={abs_off}:err={err}")
             _io_event(f"retry:{tag}:err={err}:off_mib={abs_off // (1024 * 1024)}:attempt={attempt + 1}")
             time.sleep(RETRY_DELAYS[attempt])
